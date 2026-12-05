@@ -31,6 +31,27 @@ function isAndroid() {
 function isDesktop() {
   return !isIOS() && !isAndroid() && !/Mobile/.test(navigator.userAgent);
 }
+// 安卓 Chrome "桌面版网站" 会把 UA 换成桌面; 触屏仍可识别 (2026-12-05)
+function isMobileLike() {
+  return isIOS() || isAndroid() || /Mobile/.test(navigator.userAgent) || (navigator.maxTouchPoints || 0) > 1;
+}
+// 等 MetaMask 内置浏览器注入 provider (注入可能晚于 load), 最多 4s
+function waitForProvider(ms = 4000) {
+  if (getInjectedProvider()) return Promise.resolve(getInjectedProvider());
+  return new Promise((resolve) => {
+    const t0 = Date.now();
+    const onInit = () => { if (getInjectedProvider()) { cleanup(); resolve(getInjectedProvider()); } };
+    const cleanup = () => { clearInterval(iv); window.removeEventListener("ethereum#initialized", onInit); };
+    const iv = setInterval(() => { if (getInjectedProvider() || Date.now() - t0 > ms) { cleanup(); resolve(getInjectedProvider()); } }, 200);
+    window.addEventListener("ethereum#initialized", onInit);
+  });
+}
+// 用真实 <a> 点击做跳转 (安卓 Chrome/Edge/Samsung 对 location.href 的手势判定不稳定)
+function navigateViaAnchor(href) {
+  const a = document.createElement("a");
+  a.href = href; a.rel = "noopener"; a.style.display = "none";
+  document.body.appendChild(a); a.click(); a.remove();
+}
 
 function getInjectedProvider() {
   if (!window.ethereum) return null;
@@ -181,19 +202,19 @@ async function login() {
 
 document.getElementById("login").onclick = async () => {
   if (getInjectedProvider()) return login();
-  if (isIOS() || isAndroid()) {
+  if (isMobileLike()) {
     // 裸 metamask:// 只是打开 App, 没有签名请求也回不来 (2026-12-05 修); 改走 app.link 在内置浏览器里续登。
     const link = metaMaskAppLink();
-    setLoginStatus("Opening MetaMask… approve the signature there, you will return here automatically.");
-    window.location.href = link;
+    setLoginStatus("Opening MetaMask… approve the signature there. You will land on your dashboard inside MetaMask.");
+    navigateViaAnchor(link);
     setTimeout(() => {
       const b = document.getElementById("login");
       b.textContent = "MetaMask didn't open? Tap again";
-      b.onclick = () => window.open(link, "_blank");
+      b.onclick = () => navigateViaAnchor(link);
     }, 2500);
     return;
   }
-  setLoginStatus("MetaMask extension not detected. Install it, or open this site inside the MetaMask app.");
+  setLoginStatus("MetaMask extension not detected on this browser. Install it from metamask.io, or open this site inside the MetaMask app on your phone.");
 };
 
 window.addEventListener("load", () => {
@@ -201,9 +222,12 @@ window.addEventListener("load", () => {
     startMarketTicker();
   }
   const auto = new URLSearchParams(location.search).get(AUTOLOGIN_PARAM) === "1";
-  if (auto && getInjectedProvider()) {
+  if (auto) {
     history.replaceState(null, "", location.pathname);
     setLoginStatus("Signing in with MetaMask…");
-    login();
+    waitForProvider().then((p) => {
+      if (!p) { setLoginStatus("Wallet not detected. Tap Connect MetaMask to sign in."); return; }
+      login();
+    });
   }
 });

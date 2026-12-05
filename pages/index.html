@@ -90,9 +90,9 @@
  transform: translateY(0);
  }
 
- #login-qr { padding: 10px 24px; font-size: 14px; font-weight: 500; font-family: inherit; border: 1px solid rgba(255, 255, 255, 0.18); background: transparent; color: rgba(255, 255, 255, 0.85); cursor: pointer; border-radius: 8px; transition: all 0.3s ease; }
-#login-qr:hover { border-color: rgba(255, 255, 255, 0.5); color: #fff; }
-html.mobile #login-qr { display: none; }   /* 手机走深链拉起 App, 不需要扫码 */
+ #login-alt { font-size: 13px; color: rgba(255, 255, 255, 0.5); text-decoration: none; letter-spacing: .2px; cursor: pointer; transition: color 0.3s ease; }
+#login-alt:hover { color: rgba(255, 255, 255, 0.85); text-decoration: underline; }
+html.mobile #login-alt { display: none; }   /* 手机走深链拉起 App, 不需要扫码 */
 
 #status {
  color: rgba(255, 255, 255, 0.6);
@@ -233,8 +233,8 @@ html.mobile #login-qr { display: none; }   /* 手机走深链拉起 App, 不需�
 
  <div class="actions">
  <button id="login">Connect MetaMask</button>
-<button id="login-qr" type="button">Scan with MetaMask</button>
 <div id="login-status" style="margin-top:14px;min-height:18px;font-size:13px;color:rgba(255,255,255,.55);letter-spacing:.2px;"></div>
+<a id="login-alt" href="#">Scan with phone instead</a>
  <p id="status"></p>
  </div>
 

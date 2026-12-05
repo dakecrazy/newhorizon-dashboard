@@ -252,17 +252,17 @@ document.getElementById("login").onclick = async () => {
     }, 2500);
     return;
   }
-  setLoginStatus("MetaMask extension not detected. Install it from metamask.io, use Scan with MetaMask below, or open this site inside the MetaMask app on your phone.");
+  // 电脑无插件: 同一个按钮直接出二维码 (WalletConnect v2, 手机 MetaMask 扫码)
+  return startQrLogin();
 };
-// 电脑第二种方式: 二维码 (WalletConnect v2, 手机 MetaMask 扫码)
-const qrBtn = document.getElementById("login-qr");
-if (qrBtn) qrBtn.onclick = async () => {
-  if (isMobileLike()) return document.getElementById("login").click();
-  qrBtn.disabled = true;
+async function startQrLogin() {
+  setLoginStatus("Scan the QR code with MetaMask on your phone…");
   try { await loginWithWalletConnectQR(); }
-  catch (e) { hideQr(); console.error("WC QR", e); setLoginStatus(getWalletErrorMessage(e)); }
-  finally { qrBtn.disabled = false; }
-};
+  catch (e) { hideQr(); console.error("WC QR", e); setLoginStatus(getWalletErrorMessage(e) + " — or install the MetaMask extension from metamask.io."); }
+}
+// 电脑有插件但想用手机钱包: 状态行下面的小链接
+const altLink = document.getElementById("login-alt");
+if (altLink) altLink.onclick = (e) => { e.preventDefault(); if (!isMobileLike()) startQrLogin(); };
 
 window.addEventListener("DOMContentLoaded", () => {   // 不用 load: 国内网络下外部资源会拖住 load
   // 从 MetaMask 跳回后若页面被重载: 自动续上 WalletConnect 流程

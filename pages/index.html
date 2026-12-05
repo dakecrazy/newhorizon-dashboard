@@ -51,10 +51,12 @@
  body.bh-intro .actions { opacity: 0; pointer-events: none; transition: opacity 1.4s ease; }
  body.bh-intro .logo.bh-solid ~ .actions { opacity: 1; pointer-events: auto; }
 
- /* 窄屏: logo 按视口缩放 (粒子文字从 DOM 采样, 自动跟随) */
+ /* 窄屏 (手机): logo 占屏宽 ~78%, 按钮触控目标 56px */
  @media (max-width: 720px) {
- .logo { font-size: clamp(40px, 11.5vw, 72px); letter-spacing: -1.5px; }
+ .logo { font-size: clamp(40px, 14.5vw, 76px); letter-spacing: -0.03em; }
  .logo canvas, .logo svg { width: 0.52em; height: 0.52em; margin: 0 0.03em; }
+ body { gap: 36px; padding: 32px 16px; }
+ #login { width: min(80vw, 340px); height: 56px; font-size: 16px; }
  }
 
  .actions {

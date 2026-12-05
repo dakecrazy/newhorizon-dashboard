@@ -30,6 +30,14 @@ h1 { font-size: 30px; font-weight:700; letter-spacing:-1px; margin: 44px 0 6px; 
 .btn.ghost { background:transparent; color:#fff; border-color:rgba(255,255,255,.3); }
 #status { font-size:13px; color:var(--dim); min-height:18px; margin-top:10px; }
 .foot { font-size:11.5px; color:var(--dim2); line-height:1.6; margin-top:14px; }
+@media (max-width: 720px) {
+  .wrap { padding: 0 14px 40px; } header { padding: 14px 0; } .logo { font-size: 22px; } .user { gap: 10px; font-size: 12px; } .user button { padding: 7px 10px; font-size: 12px; }
+  h1 { font-size: 26px; margin: 28px 0 4px; } .sub { font-size: 13px; }
+  .card { padding: 16px 14px; } .kv { gap: 10px; } .kv div { padding: 10px 12px; } .kv .v { font-size: 16px; }
+  .btn { padding: 14px 16px; font-size: 14px; } .row { gap: 10px; }
+  .foot { font-size: 11px; }
+}
+@media (max-width: 420px) { .kv { grid-template-columns: 1fr; } }
 </style>
 </head>
 <body>

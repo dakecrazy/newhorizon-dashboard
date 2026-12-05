@@ -49,7 +49,19 @@ header { display: flex; align-items: center; justify-content: space-between; pad
 footer { margin-top: 40px; padding-top: 20px; border-top: 1px solid var(--line); display: flex; justify-content: space-between; flex-wrap: wrap; gap: 12px; font-size: 13px; color: var(--dim); }
 footer a { color: var(--blue); text-decoration: none; }
 #status { font-size: 13px; color: var(--dim); min-height: 18px; margin-top: 10px; }
-@media (max-width: 720px) { .steps, .member { grid-template-columns: 1fr; } .legend { grid-template-columns: 1fr; } .hero { padding-top: 36px; } }
+@media (max-width: 720px) {
+  .wrap { padding: 0 14px 40px; }
+  header { padding: 14px 0; } .logo { font-size: 22px; letter-spacing: -0.8px; } .logo svg { width: 20px; height: 20px; }
+  .user { gap: 10px; font-size: 12px; } .user button { padding: 7px 10px; font-size: 12px; }
+  .hero { padding: 30px 0 14px; } .hero h1 { font-size: clamp(26px, 7.2vw, 34px); letter-spacing: -0.8px; } .hero p { font-size: 15px; margin-top: 12px; }
+  .card { padding: 16px 14px; border-radius: 14px; margin-top: 12px; }
+  .chartbox { height: 260px; }
+  .legend { grid-template-columns: 1fr; } .leg { padding: 10px 12px; } .leg .v { font-size: 24px; }
+  .steps, .member { grid-template-columns: 1fr; } .step { padding: 12px; }
+  .member h3 { font-size: 19px; } .member p { font-size: 14px; }
+  .cta a, .cta button { padding: 14px 16px; font-size: 14px; }
+  footer { font-size: 12px; margin-top: 28px; }
+}
 </style>
 </head>
 <body>

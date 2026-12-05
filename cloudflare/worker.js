@@ -84,14 +84,14 @@ async function verify(req, env) {
 
   await env.NEWHORIZON_WORKER.delete(nonceKey);
 
+  // 分流角色: owner (站点所有者, 免月费) / member (月费有效) / guest
+  const m = await getMembership(env, address);
+  const role = roleFor(env, address, m.member);
   const token = await jwt.sign(
-    { sub: address, exp: Math.floor(Date.now() / 1000) + 3600 },
+    { sub: address, role, exp: Math.floor(Date.now() / 1000) + 3600 },
     env.JWT_SECRET
   );
-
-  // 分流标志: 会员 (月费有效) → 个人交易页; 非会员 → 广告页
-  const m = await getMembership(env, address);
-  return jsonResponse({ ok: true, token, member: m.member, until: m.until });
+  return jsonResponse({ ok: true, token, role, member: role === "owner" || m.member, until: m.until });
 }
 
 // ---------- Membership: NEU 月费 (10 NEU / 30 天), 转账到国库地址 ----------
@@ -134,6 +134,11 @@ function paidNeuWei(receipt, address, treasury) {
 }
 
 const memberKey = (address) => `member:${address.toLowerCase()}`;
+// 角色: OWNER_ADDRESSES (逗号分隔, 不分大小写) 里的地址 = owner, 不需要付月费
+function roleFor(env, address, member) {
+  const owners = String(env.OWNER_ADDRESSES || "").split(",").map((a) => a.trim().toLowerCase()).filter(Boolean);
+  return owners.includes(String(address).toLowerCase()) ? "owner" : member ? "member" : "guest";
+}
 
 async function getMembership(env, address) {
   const raw = await env.NEWHORIZON_WORKER.get(memberKey(address));
@@ -164,7 +169,8 @@ async function membership(req, env) {
 
   if (!body.txHash) {
     const m = await getMembership(env, address);
-    return jsonResponse({ ...base, member: m.member, until: m.until, tx: m.tx });
+    const role = roleFor(env, address, m.member);
+    return jsonResponse({ ...base, role, member: role === "owner" || m.member, until: m.until, tx: m.tx });
   }
 
   const txHash = String(body.txHash).toLowerCase();

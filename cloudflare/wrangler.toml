@@ -5,3 +5,7 @@ compatibility_date = "2025-02-01"
 kv_namespaces = [
   { binding = "NEWHORIZON_WORKER", id = "cda638c250be4ec28a6a133b76e4acb1" }
 ]
+
+[vars]
+# 站点所有者 (免月费, 登录直达个人页): 逗号分隔, 不分大小写
+OWNER_ADDRESSES = "0x8c0e0F3C33409595fbFB32207f20b6BDB8AED3d2"

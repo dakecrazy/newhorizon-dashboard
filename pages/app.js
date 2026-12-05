@@ -117,9 +117,9 @@ async function getWalletConnectProvider() {
   if (wcProvider) return wcProvider;
   const { default: UniversalProvider } = await import("./wc.js");
   const p = await UniversalProvider.init({ projectId: WC_PROJECT_ID, chains: [1], metadata: { name: "newhorizon", description: "newhorizon membership", url: "https://newhorizon.hk", icons: [] } });
-  p.on("display_uri", (uri) => openMetaMaskWC(uri));
+  p.on("display_uri", (uri) => { if (isMobileLike()) openMetaMaskWC(uri); else showQr(uri); });   // 手机: 深链; 电脑: 二维码
   const orig = p.request.bind(p);
-  p.request = async (args) => { const res = orig(args); if (args && args.method === "personal_sign") setTimeout(openMetaMaskApp, 900); return res; };   // 签名请求发出后把 MetaMask 带到前台
+  p.request = async (args) => { const res = orig(args); if (args && args.method === "personal_sign" && isMobileLike()) setTimeout(openMetaMaskApp, 900); return res; };   // 手机: 签名请求发出后把 MetaMask 带到前台
   wcProvider = p; return p;
 }
 // 深链触发后留一个手势兜底按钮 (无手势的 intent/universal link 可能被浏览器拦截)
@@ -138,6 +138,31 @@ async function loginWithWalletConnect() {
   sessionStorage.setItem(WC_FLOW_KEY, "sign");
   setLoginStatus("Wallet connected. Approve the login signature in MetaMask…");
   armRetry("Finish sign-in (opens MetaMask)", finishWCSignIn);
+  await finishWCSignIn();
+}
+// ---- 电脑: 同一个 wc: URI 画成二维码, 手机 MetaMask 扫码批准 + 签名; 页面不跳转, 没有"跳回"问题 ----
+async function showQr(uri) {
+  let ov = document.getElementById("wc-qr");
+  if (!ov) {
+    ov = document.createElement("div"); ov.id = "wc-qr";
+    ov.innerHTML = '<div class="wc-card"><div class="wc-t">Scan with MetaMask</div><img id="wc-qr-img" alt="WalletConnect QR code"><div class="wc-s">Open MetaMask on your phone → menu → Scan QR code, then approve the connection and sign the login message on the phone.</div><button id="wc-qr-x" type="button">Close</button></div>';
+    const st = document.createElement("style");
+    st.textContent = "#wc-qr{position:fixed;inset:0;z-index:50;background:rgba(0,0,0,.78);display:flex;align-items:center;justify-content:center;padding:20px}#wc-qr .wc-card{background:#0b0b0d;border:1px solid rgba(255,255,255,.14);border-radius:16px;padding:24px 24px 18px;text-align:center;max-width:320px;width:100%}#wc-qr .wc-t{font-size:16px;font-weight:600;margin-bottom:14px}#wc-qr img{width:248px;height:248px;image-rendering:pixelated;background:#fff;border-radius:8px;padding:6px}#wc-qr .wc-s{font-size:13px;color:rgba(255,255,255,.6);line-height:1.5;margin:12px 0 14px}#wc-qr button{background:transparent;border:1px solid rgba(255,255,255,.3);color:#fff;font:inherit;font-size:13px;padding:8px 14px;border-radius:8px;cursor:pointer}";
+    document.head.appendChild(st); document.body.appendChild(ov);
+    ov.querySelector("#wc-qr-x").onclick = hideQr;
+  }
+  const { qrcode } = await import("./qr.js");
+  const qr = qrcode(0, "M"); qr.addData(uri); qr.make();
+  ov.querySelector("#wc-qr-img").src = qr.createDataURL(8, 8);
+}
+function hideQr() { const ov = document.getElementById("wc-qr"); if (ov) ov.remove(); }
+async function loginWithWalletConnectQR() {
+  const p = await getWalletConnectProvider();
+  if (!p.session) {   // 已有会话 (上次扫码过) 则直接签名, 不再出二维码
+    setLoginStatus("Scan the QR code with MetaMask on your phone…");
+    try { await p.connect({ namespaces: WC_NAMESPACES }); } finally { hideQr(); }
+  }
+  setLoginStatus("Wallet connected. Approve the login signature on your phone…");
   await finishWCSignIn();
 }
 // 从 MetaMask 跳回后页面被重载: 有会话则等用户点一下完成签名 (需要手势才能再次拉起 App); 无会话则重新连接
@@ -200,8 +225,10 @@ async function login(ethereumProvider) {
     if (!data.ok) return alert("Denied");
 
     saveAuthSession(data.token, address);
-    // 分流: 会员 (NEU 月费有效) → 个人交易页; 非会员 → 广告页 (含开通入口)
-    window.location.href = data.member ? "member.html" : "dashboard.html";
+    // 分流 (按角色): owner / 会员 (NEU 月费有效) → 个人交易页; 非会员 → 广告页 (含开通入口)
+    const role = data.role || (data.member ? "member" : "guest");
+    localStorage.setItem("dashboardRole", role);
+    window.location.href = role === "owner" || data.member ? "member.html" : "dashboard.html";
   } catch (error) {
     console.error(error);
     setLoginStatus("");
@@ -225,7 +252,16 @@ document.getElementById("login").onclick = async () => {
     }, 2500);
     return;
   }
-  setLoginStatus("MetaMask extension not detected on this browser. Install it from metamask.io, or open this site inside the MetaMask app on your phone.");
+  setLoginStatus("MetaMask extension not detected. Install it from metamask.io, use Scan with MetaMask below, or open this site inside the MetaMask app on your phone.");
+};
+// 电脑第二种方式: 二维码 (WalletConnect v2, 手机 MetaMask 扫码)
+const qrBtn = document.getElementById("login-qr");
+if (qrBtn) qrBtn.onclick = async () => {
+  if (isMobileLike()) return document.getElementById("login").click();
+  qrBtn.disabled = true;
+  try { await loginWithWalletConnectQR(); }
+  catch (e) { hideQr(); console.error("WC QR", e); setLoginStatus(getWalletErrorMessage(e)); }
+  finally { qrBtn.disabled = false; }
 };
 
 window.addEventListener("DOMContentLoaded", () => {   // 不用 load: 国内网络下外部资源会拖住 load

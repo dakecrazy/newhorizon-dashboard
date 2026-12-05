@@ -90,7 +90,11 @@
  transform: translateY(0);
  }
 
- #status {
+ #login-qr { padding: 10px 24px; font-size: 14px; font-weight: 500; font-family: inherit; border: 1px solid rgba(255, 255, 255, 0.18); background: transparent; color: rgba(255, 255, 255, 0.85); cursor: pointer; border-radius: 8px; transition: all 0.3s ease; }
+#login-qr:hover { border-color: rgba(255, 255, 255, 0.5); color: #fff; }
+html.mobile #login-qr { display: none; }   /* 手机走深链拉起 App, 不需要扫码 */
+
+#status {
  color: rgba(255, 255, 255, 0.6);
  margin: 0;
  font-size: 13px;
@@ -206,6 +210,7 @@
  }
 
  </style>
+<script>/* 手机标记: 隐藏扫码按钮 (UA 或多点触控) */ if (/Android|iPhone|iPad|iPod|Mobile/.test(navigator.userAgent) || navigator.maxTouchPoints > 1) document.documentElement.classList.add("mobile");</script>
 </head>
 <body>
  <div class="logo">
@@ -228,6 +233,7 @@
 
  <div class="actions">
  <button id="login">Connect MetaMask</button>
+<button id="login-qr" type="button">Scan with MetaMask</button>
 <div id="login-status" style="margin-top:14px;min-height:18px;font-size:13px;color:rgba(255,255,255,.55);letter-spacing:.2px;"></div>
  <p id="status"></p>
  </div>

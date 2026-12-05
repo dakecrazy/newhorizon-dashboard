@@ -88,11 +88,16 @@ let status = null;
 async function refresh() {
   try {
     status = await membershipStatus(session);
-    $("m-status").textContent = status.member ? "Active" : "Inactive";
+    const owner = status.role === "owner";   // 站点所有者: 免月费, 直接进个人页
+    $("m-status").textContent = owner ? "Owner" : status.member ? "Active" : "Inactive";
     $("m-status").className = "v " + (status.member ? "ok" : "off");
-    $("m-until").textContent = fmtUntil(status.until);
+    $("m-until").textContent = owner ? "—" : fmtUntil(status.until);
     if (status.tx) $("m-tx").textContent = "last payment " + shortAddr(status.tx);
-    if (!status.member) { $("bucket").textContent = "paused (membership inactive)"; $("bucket").className = "v off"; }
+    if (owner) {
+      $("renew").style.display = "none";
+      if (!$("panel")) { const a = document.createElement("a"); a.id = "panel"; a.className = "btn ghost"; a.href = "https://trader.newhorizon.hk/"; a.textContent = "Open engine panel"; $("renew").parentNode.appendChild(a); }
+      $("bucket").textContent = "owner bucket"; $("bucket").className = "v ok";
+    } else if (!status.member) { $("bucket").textContent = "paused (membership inactive)"; $("bucket").className = "v off"; }
   } catch (e) { $("m-status").textContent = "error: " + e.message; $("m-status").className = "v off"; }
 }
 refresh();

@@ -13,7 +13,7 @@ body{padding-top:56px !important}
   bar.innerHTML = ['btc:BTC', 'eth:ETH', 'tsla:TSLA', 'nvda:NVDA', 'xaut:XAUT'].map(x => { const [k, n] = x.split(':'); return `<div class="market-item">${n}: <span id="price-${k}">--</span></div>`; }).join("") + '<div class="market-item" id="market-status">…</div>';
   document.body.prepend(bar);
   const footer = document.createElement("div"); footer.className = "nh-footer";
-  footer.innerHTML = `Powered by <b>sanrenxing</b><div>about newhorizon: only you are in the wilderness, you truly understand your place in this world</div><div><a href="mailto:newhorizongroup123@gmail.com">newhorizongroup123@gmail.com</a> · <a href="https://discord.com/channels/1480235046567936252/1485041630645059594" target="_blank" rel="noopener">Discord</a></div>`;
+  footer.innerHTML = `Powered by <b>sanrenxing</b><div>about newhorizon: only you are in the wilderness, you truly understand your place in this world</div><div><a href="mailto:newhorizongroup123@gmail.com">newhorizongroup123@gmail.com</a> · <a href="https://discord.gg/uQVg5Dt34h" target="_blank" rel="noopener">Discord</a></div>`;
   document.body.appendChild(footer);
   const setV = (id, v) => { const el = document.getElementById(id); if (el) { const n = Number(v); el.textContent = Number.isFinite(n) ? n.toLocaleString("en-US", { minimumFractionDigits: 2, maximumFractionDigits: 2 }) : v; } };
   let timer = null;

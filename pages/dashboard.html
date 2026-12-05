@@ -96,14 +96,11 @@ footer a { color: var(--blue); text-decoration: none; }
   </div>
 </div>
 
-<footer>
-  <div>Powered by <b>sanrenxing</b> · only you are in the wilderness, you truly understand your place in this world</div>
-  <div><a href="mailto:newhorizongroup123@gmail.com">newhorizongroup123@gmail.com</a> · <a href="https://discord.com/channels/1480235046567936252/1485041630645059594" target="_blank" rel="noopener">Discord</a></div>
-</footer>
 </div>
 
 <script src="https://cdn.jsdelivr.net/npm/chart.js"></script>
 <script src="membership.js"></script>
+<script src="chrome.js"></script>
 <script>
 const $ = id => document.getElementById(id);
 const addr = localStorage.getItem("dashboardAddress") || sessionStorage.getItem("dashboardAddress");
@@ -121,7 +118,7 @@ fetch("curves.json").then(r => r.json()).then(D => {
     { label: "Transformer + PPO", data: yr.slice(0, yc.length), borderColor: "#6496ff", backgroundColor: "rgba(100,150,255,.07)", fill: true, borderWidth: 2, pointRadius: 0, tension: .25 } ] },
     options: { responsive: true, maintainAspectRatio: false, interaction: { mode: "index", intersect: false },
       plugins: { legend: { display: false }, tooltip: { callbacks: { label: c => c.dataset.label + ": " + fmt$(c.parsed.y) } } },
-      scales: { x: { grid: { display: false }, ticks: { color: "rgba(255,255,255,.35)", autoSkip: false, maxRotation: 0, callback: (v, i) => labels[i].endsWith("-01") ? labels[i].slice(0, 4) : "" } },
+      scales: { x: { grid: { display: false }, ticks: { color: "rgba(255,255,255,.35)", autoSkip: true, maxTicksLimit: 7, maxRotation: 0, callback: (v, i) => labels[i].slice(0, 4) } },
                 y: { grid: { color: "rgba(255,255,255,.06)" }, ticks: { color: "rgba(255,255,255,.45)", callback: v => "$" + (v >= 1000 ? (v/1000) + "k" : v) } } } } });
 }).catch(e => { $("status").textContent = "Chart data unavailable: " + e.message; });
 // 非会员广告页: 有会话 → 查会员状态 (有效则直接去个人页); 付 10 NEU → 确认后去个人页

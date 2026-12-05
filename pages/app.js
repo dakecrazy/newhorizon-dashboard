@@ -3,7 +3,6 @@ const API = window.NH_API || "https://api.newhorizon.hk";
 //const API = "http://localhost:57745";
 
 const MARKET_INTERVAL_MS = 12_000;
-const MARKET_API = `${API}/market`;
 
 let marketTimer;
 
@@ -85,53 +84,6 @@ function getWalletErrorMessage(error) {
   return "钱包连接失败，请确认 MetaMask 已解锁并已授权当前网站。";
 }
 
-function setMarketValue(id, price) {
-  const element = document.getElementById(id);
-  if (!element) return;
-
-  const num = Number(price);
-  element.innerText = Number.isFinite(num) ? num.toFixed(2) : price;
-}
-
-async function refreshMarketPrices() {
-  try {
-    const status = document.getElementById("market-status");
-    const res = await fetch(MARKET_API);
-    if (!res.ok) throw new Error(`HTTP ${res.status}`);
-
-    const market = await res.json();
-
-    setMarketValue("price-btc", market.btc);
-    setMarketValue("price-eth", market.eth);
-    setMarketValue("price-tsla", market.tsla);
-    setMarketValue("price-nvda", market.nvda);
-    setMarketValue("price-xaut", market.xaut);
-
-    if (status) {
-      status.innerText = `更新于 ${new Date().toLocaleTimeString()}`;
-      status.style.color = "#8ede9c";
-    }
-  } catch (error) {
-    const status = document.getElementById("market-status");
-    if (status) {
-      status.innerText = "行情获取失败，稍后重试";
-      status.style.color = "#f79a9a";
-    }
-    console.error(error);
-  }
-}
-
-function startMarketTicker() {
-  const marketBar = document.getElementById("market-bar");
-  if (marketBar) {
-    marketBar.style.display = "flex";
-  }
-
-  if (marketTimer) clearInterval(marketTimer);
-  refreshMarketPrices();
-  marketTimer = setInterval(refreshMarketPrices, MARKET_INTERVAL_MS);
-}
-
 // 登录页脚本，仅做 auth 并跳转到 dashboard
 // 手机: 无注入钱包 → metamask.app.link/dapp/<本站?autologin=1> 在 MetaMask 内置浏览器打开本站,
 // 页面检测到 autologin=1 后自动续上 登录流程 (requestAccounts → challenge → personal_sign → verify)。
@@ -145,6 +97,11 @@ function setLoginStatus(text) {
 function metaMaskAppLink() {
   const url = location.origin + location.pathname + "?" + AUTOLOGIN_PARAM + "=1";
   return "https://metamask.app.link/dapp/" + encodeURIComponent(url);
+}
+// 安卓: intent:// 指定包名, 不依赖 App Link 校验; 未安装则回退到 app.link 网页
+function metaMaskIntentLink() {
+  const enc = encodeURIComponent(location.origin + location.pathname + "?" + AUTOLOGIN_PARAM + "=1");
+  return "intent://metamask.app.link/dapp/" + enc + "#Intent;scheme=https;package=io.metamask;S.browser_fallback_url=" + encodeURIComponent("https://metamask.app.link/dapp/" + enc) + ";end";
 }
 
 async function login() {
@@ -205,7 +162,7 @@ document.getElementById("login").onclick = async () => {
   if (getInjectedProvider()) return login();
   if (isMobileLike()) {
     // 裸 metamask:// 只是打开 App, 没有签名请求也回不来 (2026-12-05 修); 改走 app.link 在内置浏览器里续登。
-    const link = metaMaskAppLink();
+    const link = isAndroid() ? metaMaskIntentLink() : metaMaskAppLink();
     setLoginStatus("Opening MetaMask… approve the signature there. You will land on your dashboard inside MetaMask.");
     navigateViaAnchor(link);
     setTimeout(() => {
@@ -218,10 +175,7 @@ document.getElementById("login").onclick = async () => {
   setLoginStatus("MetaMask extension not detected on this browser. Install it from metamask.io, or open this site inside the MetaMask app on your phone.");
 };
 
-window.addEventListener("load", () => {
-  if (document.getElementById("market-bar")) {
-    startMarketTicker();
-  }
+window.addEventListener("DOMContentLoaded", () => {   // 不用 load: 国内网络下外部资源会拖住 load
   const auto = new URLSearchParams(location.search).get(AUTOLOGIN_PARAM) === "1";
   if (auto) {
     history.replaceState(null, "", location.pathname);

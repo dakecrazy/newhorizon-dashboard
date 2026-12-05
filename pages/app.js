@@ -1,5 +1,5 @@
 // Update to your deployed Worker URL, e.g. https://equity-worker.<account>.workers.dev
-const API = "https://api.newhorizon.hk";
+const API = window.NH_API || "https://api.newhorizon.hk";
 //const API = "http://localhost:57745";
 
 const MARKET_INTERVAL_MS = 12_000;
@@ -192,7 +192,8 @@ async function login() {
     if (!data.ok) return alert("Denied");
 
     saveAuthSession(data.token, address);
-    window.location.href = "dashboard.html";
+    // 分流: 会员 (NEU 月费有效) → 个人交易页; 非会员 → 广告页 (含开通入口)
+    window.location.href = data.member ? "member.html" : "dashboard.html";
   } catch (error) {
     console.error(error);
     setLoginStatus("");

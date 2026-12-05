@@ -10,6 +10,7 @@ export default {
     if (url.pathname === "/challenge") return challenge(req, env);
     if (url.pathname === "/update") return update(req, env);
     if (url.pathname === "/verify") return verify(req, env);
+    if (url.pathname === "/membership") return membership(req, env);
     if (url.pathname === "/data") return data(req, env);
     if (url.pathname === "/market") return market();
 
@@ -88,7 +89,104 @@ async function verify(req, env) {
     env.JWT_SECRET
   );
 
-  return jsonResponse({ ok: true, token });
+  // 分流标志: 会员 (月费有效) → 个人交易页; 非会员 → 广告页
+  const m = await getMembership(env, address);
+  return jsonResponse({ ok: true, token, member: m.member, until: m.until });
+}
+
+// ---------- Membership: NEU 月费 (10 NEU / 30 天), 转账到国库地址 ----------
+const NEU_TOKEN = "0xf0bfdaf831733055E413CD785C723D1bFDA1A6E7";
+const FEE_WEI = 10n * 10n ** 18n;
+const FEE_DAYS = 30;
+const TRANSFER_TOPIC = "0xddf252ad1be2c89b69c2b068fc378daa952ba7f163c4a11628f55a4df523b3ef";
+const ETH_RPCS = ["https://ethereum-rpc.publicnode.com", "https://eth.drpc.org", "https://rpc.ankr.com/eth"];
+
+async function ethRpc(method, params) {
+  let last;
+  for (const url of ETH_RPCS) {
+    try {
+      const r = await fetch(url, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ jsonrpc: "2.0", id: 1, method, params })
+      });
+      const j = await r.json();
+      if (j.result !== undefined && j.error === undefined) return j.result;
+      last = j.error;
+    } catch (e) {
+      last = e;
+    }
+  }
+  throw last || new Error("rpc failed");
+}
+
+// 纯函数: 从回执日志累加 (address → treasury) 的 NEU 转账金额 (wei)
+function paidNeuWei(receipt, address, treasury) {
+  const a = address.toLowerCase(), t = treasury.toLowerCase(), neu = NEU_TOKEN.toLowerCase();
+  let paid = 0n;
+  for (const log of receipt?.logs || []) {
+    if ((log.address || "").toLowerCase() !== neu) continue;
+    if (log.topics?.[0] !== TRANSFER_TOPIC || (log.topics?.length || 0) < 3) continue;
+    const from = "0x" + log.topics[1].slice(26), to = "0x" + log.topics[2].slice(26);
+    if (from === a && to === t) paid += BigInt(log.data || "0x0");
+  }
+  return paid;
+}
+
+const memberKey = (address) => `member:${address.toLowerCase()}`;
+
+async function getMembership(env, address) {
+  const raw = await env.NEWHORIZON_WORKER.get(memberKey(address));
+  let rec = null;
+  try { rec = raw ? JSON.parse(raw) : null; } catch { rec = null; }
+  const until = rec?.until || 0;
+  return { member: Date.now() < until, until, tx: rec?.tx || null };
+}
+
+async function authedAddress(req, env) {
+  const token = req.headers.get("Authorization")?.replace("Bearer ", "");
+  if (!token || !(await jwt.verify(token, env.JWT_SECRET))) return null;
+  const decoded = jwt.decode(token); // 本库 decode() 返回 { header, payload }
+  const sub = decoded?.payload?.sub;
+  return sub ? String(sub).toLowerCase() : null;
+}
+
+async function membership(req, env) {
+  const sub = await authedAddress(req, env);
+  if (!sub) return jsonResponse({ ok: false, error: "unauthorized" }, { status: 401 });
+  let body = {};
+  try { body = await req.json(); } catch {}
+  const address = String(body.address || "").toLowerCase();
+  if (!address || address !== sub) return jsonResponse({ ok: false, error: "address mismatch" }, { status: 403 });
+
+  const treasury = String(env.TREASURY_ADDRESS || "").toLowerCase();
+  const base = { ok: true, feeNeu: Number(FEE_WEI / 10n ** 18n), days: FEE_DAYS, token: NEU_TOKEN, treasury: treasury || null };
+
+  if (!body.txHash) {
+    const m = await getMembership(env, address);
+    return jsonResponse({ ...base, member: m.member, until: m.until, tx: m.tx });
+  }
+
+  const txHash = String(body.txHash).toLowerCase();
+  if (!/^0x[0-9a-f]{64}$/.test(txHash)) return jsonResponse({ ok: false, error: "bad tx hash" }, { status: 400 });
+  if (!treasury) return jsonResponse({ ok: false, error: "treasury not configured" }, { status: 500 });
+
+  const receipt = await ethRpc("eth_getTransactionReceipt", [txHash]);
+  if (!receipt) return jsonResponse({ ok: false, pending: true, error: "tx not mined yet" }, { status: 202 });
+  if (String(receipt.status) !== "0x1") return jsonResponse({ ok: false, error: "tx reverted" }, { status: 400 });
+
+  const paid = paidNeuWei(receipt, address, treasury);
+  if (paid < FEE_WEI) {
+    return jsonResponse({ ok: false, error: `insufficient: ${Number(paid / 10n ** 18n)} NEU to treasury, need ${Number(FEE_WEI / 10n ** 18n)}` }, { status: 400 });
+  }
+  const txKey = `neu:tx:${txHash}`;
+  if (await env.NEWHORIZON_WORKER.get(txKey)) return jsonResponse({ ok: false, error: "tx already used" }, { status: 409 });
+
+  const m = await getMembership(env, address);
+  const until = Math.max(Date.now(), m.until) + FEE_DAYS * 86400 * 1000;
+  await env.NEWHORIZON_WORKER.put(memberKey(address), JSON.stringify({ until, tx: txHash, updated: Date.now() }));
+  await env.NEWHORIZON_WORKER.put(txKey, address, { expirationTtl: 400 * 86400 });
+  return jsonResponse({ ok: true, member: true, until, tx: txHash, paidNeu: Number(paid / 10n ** 18n) });
 }
 async function update(req, env) {
   if (req.headers.get("x-update-key") !== env.UPDATE_KEY) {

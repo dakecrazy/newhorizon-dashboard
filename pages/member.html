@@ -1,0 +1,93 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>newhorizon — your bucket</title>
+<style>
+@import url('https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&display=swap');
+* { margin: 0; padding: 0; box-sizing: border-box; }
+:root { --dim:rgba(255,255,255,.55); --dim2:rgba(255,255,255,.35); --line:rgba(255,255,255,.1); --card:rgba(255,255,255,.03); --gold:#f5b544; --blue:#6496ff; }
+body { background:#000; color:#fff; font-family:'Inter', -apple-system, BlinkMacSystemFont, 'Segoe UI', Arial, sans-serif; min-height:100vh; }
+.wrap { max-width: 860px; margin: 0 auto; padding: 0 20px 60px; }
+header { display:flex; align-items:center; justify-content:space-between; padding:18px 0; border-bottom:1px solid var(--line); }
+.logo { font-weight:700; font-size:26px; letter-spacing:-1.5px; }
+.logo b { color: var(--gold); }
+.user { display:flex; align-items:center; gap:14px; font-size:13px; color:var(--dim); }
+.user .addr { font-family: ui-monospace, Menlo, monospace; color:#fff; }
+.user button { background:transparent; border:1px solid var(--line); color:var(--dim); border-radius:8px; padding:7px 12px; font:inherit; cursor:pointer; }
+h1 { font-size: 30px; font-weight:700; letter-spacing:-1px; margin: 44px 0 6px; }
+.sub { color: var(--dim); font-size: 14px; }
+.card { background: var(--card); border:1px solid var(--line); border-radius:16px; padding:20px 22px; margin-top:16px; }
+.card h2 { font-size:14px; font-weight:600; color:var(--dim); margin-bottom:12px; }
+.row { display:flex; justify-content:space-between; align-items:center; gap:12px; flex-wrap:wrap; }
+.kv { display:grid; grid-template-columns: 1fr 1fr; gap:12px; }
+.kv div { border:1px solid var(--line); border-radius:12px; padding:12px 14px; }
+.kv .k { font-size:11px; color:var(--dim2); text-transform:uppercase; letter-spacing:.4px; }
+.kv .v { font-size:18px; font-weight:600; margin-top:4px; font-variant-numeric: tabular-nums; }
+.ok { color:#4ade80; } .off { color:var(--dim2); }
+.btn { display:inline-block; background:#fff; color:#000; border:1px solid #fff; font:inherit; font-weight:600; font-size:14px; padding:12px 18px; border-radius:10px; cursor:pointer; text-decoration:none; }
+.btn.ghost { background:transparent; color:#fff; border-color:rgba(255,255,255,.3); }
+#status { font-size:13px; color:var(--dim); min-height:18px; margin-top:10px; }
+.foot { font-size:11.5px; color:var(--dim2); line-height:1.6; margin-top:14px; }
+</style>
+</head>
+<body>
+<div class="wrap">
+<header>
+  <div class="logo">newh<b>o</b>rizon</div>
+  <div class="user"><span class="addr" id="user-address">—</span><button id="logout">Sign out</button></div>
+</header>
+<h1>Your trading bucket</h1>
+<div class="sub">One isolated bucket, one fixed engine. You see only your own curve.</div>
+
+<div class="card">
+  <h2>Membership</h2>
+  <div class="kv">
+    <div><div class="k">Status</div><div class="v" id="m-status">checking…</div></div>
+    <div><div class="k">Active until</div><div class="v" id="m-until">—</div></div>
+  </div>
+  <div class="row" style="margin-top:14px">
+    <button class="btn" id="renew">Extend 30 days — 10 NEU</button>
+    <span class="sub" id="m-tx"></span>
+  </div>
+  <div id="status"></div>
+</div>
+
+<div class="card">
+  <h2>Engine</h2>
+  <div class="kv">
+    <div><div class="k">Strategy</div><div class="v">Policy Lab ladder</div></div>
+    <div><div class="k">Universe</div><div class="v">BTC · ETH</div></div>
+    <div><div class="k">Top leverage</div><div class="v">3× (isolated)</div></div>
+    <div><div class="k">Size</div><div class="v">2×</div></div>
+  </div>
+  <div class="row" style="margin-top:14px"><span class="sub">Bucket status</span><span class="v off" id="bucket">provisioning</span></div>
+  <div id="status2" class="sub" style="margin-top:10px">Step 2 — Hyperliquid API wallet authorization and start/pause controls open here next. Your keys never leave your browser; the engine only gets a trade-only agent.</div>
+</div>
+
+<div class="foot">Trading perpetual futures with leverage involves substantial risk of loss. Backtests are not forecasts. Membership fees are non-refundable once the month is credited.</div>
+</div>
+<script src="membership.js"></script>
+<script>
+const $ = id => document.getElementById(id);
+const session = memberSession();
+if (!session) location.replace("index.html");
+$("user-address").textContent = session ? shortAddr(session.address) : "—";
+$("logout").onclick = () => { [MEMBER_TOKEN_KEY, MEMBER_ADDR_KEY].forEach(k => { localStorage.removeItem(k); sessionStorage.removeItem(k); }); location.href = "index.html"; };
+let status = null;
+async function refresh() {
+  try {
+    status = await membershipStatus(session);
+    $("m-status").textContent = status.member ? "Active" : "Inactive";
+    $("m-status").className = "v " + (status.member ? "ok" : "off");
+    $("m-until").textContent = fmtUntil(status.until);
+    if (status.tx) $("m-tx").textContent = "last payment " + shortAddr(status.tx);
+    if (!status.member) { $("bucket").textContent = "paused (membership inactive)"; $("bucket").className = "v off"; }
+  } catch (e) { $("m-status").textContent = "error: " + e.message; $("m-status").className = "v off"; }
+}
+refresh();
+$("renew").onclick = async () => { const j = await payMembership(status, t => $("status").textContent = t); if (j) refresh(); };
+</script>
+</body>
+</html>

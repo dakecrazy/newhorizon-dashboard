@@ -87,11 +87,11 @@ footer a { color: var(--blue); text-decoration: none; }
   <div>
     <span class="tag">NEU MEMBERSHIP</span>
     <h3>Paid monthly in NEU. Holders pay from their balance.</h3>
-    <p>Membership is a monthly fee in NEU. If you already hold NEU, no additional purchase is needed — the fee is paid from your holdings. New members buy NEU on Uniswap (ETH pair) first. Each payment unlocks your personal trading bucket for 30 days.</p>
+    <p>Membership is <b>10 NEU per 30 days</b>. If you already hold NEU, just pay from your balance — nothing extra to buy. New members buy NEU on Uniswap (ETH pair) first. Each payment unlocks your personal trading bucket for 30 days.</p>
   </div>
   <div class="cta">
     <a class="primary" href="https://app.uniswap.org/swap?outputCurrency=0xf0bfdaf831733055E413CD785C723D1bFDA1A6E7&chain=mainnet" target="_blank" rel="noopener">Get NEU on Uniswap</a>
-    <button class="ghost" id="check">I hold NEU — check membership</button>
+    <button class="ghost" id="check">Pay 10 NEU from my wallet — unlock 30 days</button>
     <div id="status"></div>
   </div>
 </div>
@@ -103,6 +103,7 @@ footer a { color: var(--blue); text-decoration: none; }
 </div>
 
 <script src="https://cdn.jsdelivr.net/npm/chart.js"></script>
+<script src="membership.js"></script>
 <script>
 const $ = id => document.getElementById(id);
 const addr = localStorage.getItem("dashboardAddress") || sessionStorage.getItem("dashboardAddress");
@@ -123,11 +124,17 @@ fetch("curves.json").then(r => r.json()).then(D => {
       scales: { x: { grid: { display: false }, ticks: { color: "rgba(255,255,255,.35)", autoSkip: false, maxRotation: 0, callback: (v, i) => labels[i].endsWith("-01") ? labels[i].slice(0, 4) : "" } },
                 y: { grid: { color: "rgba(255,255,255,.06)" }, ticks: { color: "rgba(255,255,255,.45)", callback: v => "$" + (v >= 1000 ? (v/1000) + "k" : v) } } } } });
 }).catch(e => { $("status").textContent = "Chart data unavailable: " + e.message; });
-$("check").onclick = async () => {
-  if (!window.ethereum) { $("status").textContent = "MetaMask not detected."; return; }
-  const a = (await window.ethereum.request({ method: "eth_requestAccounts" }))[0];
-  $("status").textContent = "Membership check opens with the trading bucket (phase 2). Your wallet: " + a.slice(0, 6) + "…" + a.slice(-4);
-};
+// 非会员广告页: 有会话 → 查会员状态 (有效则直接去个人页); 付 10 NEU → 确认后去个人页
+(async () => {
+  const s = memberSession();
+  if (!s) { $("status").textContent = "Sign in with MetaMask to unlock your bucket."; $("check").textContent = "Sign in with MetaMask"; $("check").onclick = () => location.href = "index.html"; return; }
+  try {
+    const st = await membershipStatus(s);
+    if (st.member) { location.replace("member.html"); return; }
+    $("status").textContent = `Signed in ${shortAddr(s.address)} · membership inactive · 10 NEU = 30 days (treasury ${shortAddr(st.treasury || "")})`;
+    $("check").onclick = async () => { const j = await payMembership(st, t => $("status").textContent = t); if (j) location.href = "member.html"; };
+  } catch (e) { $("status").textContent = "Membership check failed: " + e.message; }
+})();
 </script>
 </body>
 </html>

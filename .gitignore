@@ -4,3 +4,5 @@ local/.env
 equity.xlsx
 analysis.txt
 .DS_Store
+.dev.vars
+cloudflare/.dev.vars

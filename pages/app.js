@@ -112,44 +112,28 @@ function startMarketTicker() {
 }
 
 // 登录页脚本，仅做 auth 并跳转到 dashboard
+// 手机: 无注入钱包 → metamask.app.link/dapp/<本站?autologin=1> 在 MetaMask 内置浏览器打开本站,
+// 页面检测到 autologin=1 后自动续上 登录流程 (requestAccounts → challenge → personal_sign → verify)。
+const AUTOLOGIN_PARAM = "autologin";
 
-document.getElementById("login").onclick = async () => {
-  let ethereumProvider = getInjectedProvider();
+function setLoginStatus(text) {
+  const el = document.getElementById("login-status");
+  if (el) el.textContent = text || "";
+}
 
-  if (!ethereumProvider) {
-    if (isIOS()) {
-      window.location.href = 'metamask://';
-      return;
-    } else if (isAndroid()) {
-      window.location.href = 'metamask://';
-      return;
-    } else if (isDesktop()) {
-      try {
-        const provider = new WalletConnectProvider({
-          bridge: "https://bridge.walletconnect.org",
-          qrcodeModal: true,
-          qrcodeModalOptions: {
-            mobileLinks: ["metamask"]
-          },
-          rpc: {
-            1: "https://cloudflare-eth.com"
-          },
-          chainId: 1
-        });
-        await provider.enable();
-        ethereumProvider = provider;
-      } catch (error) {
-        console.error("WalletConnect error:", error);
-        alert("扫码连接失败，请安装 MetaMask 扩展或检查网络。");
-        return;
-      }
-    } else {
-      alert("未检测到可用钱包，请使用 MetaMask 打开当前网站。");
-      return;
-    }
+function metaMaskAppLink() {
+  const url = location.origin + location.pathname + "?" + AUTOLOGIN_PARAM + "=1";
+  return "https://metamask.app.link/dapp/" + encodeURIComponent(url);
+}
+
+async function login() {
+  const ethereumProvider = getInjectedProvider();
+  if (!ethereumProvider || typeof ethereumProvider.request !== "function") {
+    alert("未检测到可用的钱包插件，请确认 MetaMask 已安装并启用。");
+    return;
   }
-
   try {
+    setLoginStatus("Waiting for MetaMask…");
     if (!ethereumProvider || typeof ethereumProvider.request !== "function") {
       alert("未检测到可用的钱包插件，请确认 MetaMask 已安装并启用。");
       return;
@@ -190,12 +174,36 @@ document.getElementById("login").onclick = async () => {
     window.location.href = "dashboard.html";
   } catch (error) {
     console.error(error);
+    setLoginStatus("");
     alert(getWalletErrorMessage(error));
   }
+}
+
+document.getElementById("login").onclick = async () => {
+  if (getInjectedProvider()) return login();
+  if (isIOS() || isAndroid()) {
+    // 裸 metamask:// 只是打开 App, 没有签名请求也回不来 (2026-12-05 修); 改走 app.link 在内置浏览器里续登。
+    const link = metaMaskAppLink();
+    setLoginStatus("Opening MetaMask… approve the signature there, you will return here automatically.");
+    window.location.href = link;
+    setTimeout(() => {
+      const b = document.getElementById("login");
+      b.textContent = "MetaMask didn't open? Tap again";
+      b.onclick = () => window.open(link, "_blank");
+    }, 2500);
+    return;
+  }
+  setLoginStatus("MetaMask extension not detected. Install it, or open this site inside the MetaMask app.");
 };
 
 window.addEventListener("load", () => {
   if (document.getElementById("market-bar")) {
     startMarketTicker();
+  }
+  const auto = new URLSearchParams(location.search).get(AUTOLOGIN_PARAM) === "1";
+  if (auto && getInjectedProvider()) {
+    history.replaceState(null, "", location.pathname);
+    setLoginStatus("Signing in with MetaMask…");
+    login();
   }
 });

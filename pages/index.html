@@ -47,6 +47,10 @@
  transform: scale(1.05);
  }
 
+ /* 开场动画期间只显示黑洞: 按钮在实体化 (bh-solid) 后自然浮现; 无 WebGL 时不加 bh-intro, 按钮直接可见 */
+ body.bh-intro .actions { opacity: 0; pointer-events: none; transition: opacity 1.4s ease; }
+ body.bh-intro .logo.bh-solid ~ .actions { opacity: 1; pointer-events: auto; }
+
  /* 窄屏: logo 按视口缩放 (粒子文字从 DOM 采样, 自动跟随) */
  @media (max-width: 720px) {
  .logo { font-size: clamp(40px, 11.5vw, 72px); letter-spacing: -1.5px; }

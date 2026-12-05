@@ -8,6 +8,7 @@
   canvas.style.cssText = 'position:fixed;inset:0;width:100vw;height:100vh;z-index:1;pointer-events:none;';
   const gl = canvas.getContext('webgl', { alpha: true, premultipliedAlpha: true, antialias: true });
   if (!gl) { old.style.display = 'none'; if (svgEl) svgEl.style.display = ''; return; }  // 无 WebGL: 直接用原图
+  document.body.classList.add('bh-intro');   // 开场期间隐藏按钮, 实体化后浮现
   const st = document.createElement('style');
   st.textContent = 'body>*:not(#bh-full):not(.market-bar){position:relative;z-index:2}.logo #blackhole{display:none}.logo #blackhole-fallback{opacity:0;transition:opacity 1.2s ease}.logo.bh-ready>span{visibility:hidden;opacity:0;transition:opacity 1.1s ease}.logo.bh-solid>span{visibility:visible;opacity:1}.logo.bh-solid #blackhole-fallback{opacity:1}';
   document.head.appendChild(st); document.body.appendChild(canvas);

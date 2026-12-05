@@ -98,14 +98,65 @@ function metaMaskAppLink() {
   const url = location.origin + location.pathname + "?" + AUTOLOGIN_PARAM + "=1";
   return "https://metamask.app.link/dapp/" + encodeURIComponent(url);
 }
+// ---- WalletConnect v2 (Reown): 手机无注入钱包时, 拉起 MetaMask App 授权/签名后跳回本页 ----
+const WC_PROJECT_ID = "5f82a195ab3705e2d48293bf139ace76";
+const WC_FLOW_KEY = "nh_wc_flow";
+const WC_NAMESPACES = { eip155: { methods: ["eth_sendTransaction", "eth_signTransaction", "eth_sign", "personal_sign", "eth_signTypedData", "eth_signTypedData_v4", "wallet_switchEthereumChain"], chains: ["eip155:1"], events: ["chainChanged", "accountsChanged"], accounts: [] } };
+let wcProvider = null;
+function openMetaMaskApp() {   // 已有会话/待处理请求: 只需把 App 带到前台
+  const universal = "https://metamask.app.link/";
+  navigateViaAnchor(isAndroid() ? "intent://#Intent;package=io.metamask;scheme=metamask;S.browser_fallback_url=" + encodeURIComponent(universal) + ";end" : universal);
+}
+function openMetaMaskWC(uri) {   // 新配对: 带 wc: URI 拉起
+  const enc = encodeURIComponent(uri);
+  const universal = "https://metamask.app.link/wc?uri=" + enc;
+  navigateViaAnchor(isAndroid() ? "intent://wc?uri=" + enc + "#Intent;package=io.metamask;scheme=metamask;S.browser_fallback_url=" + encodeURIComponent(universal) + ";end" : universal);
+  setLoginStatus("Opening MetaMask… approve the connection, then sign. You will return here.");
+}
+async function getWalletConnectProvider() {
+  if (wcProvider) return wcProvider;
+  const { default: UniversalProvider } = await import("./wc.js");
+  const p = await UniversalProvider.init({ projectId: WC_PROJECT_ID, chains: [1], metadata: { name: "newhorizon", description: "newhorizon membership", url: "https://newhorizon.hk", icons: [] } });
+  p.on("display_uri", (uri) => openMetaMaskWC(uri));
+  const orig = p.request.bind(p);
+  p.request = async (args) => { const res = orig(args); if (args && args.method === "personal_sign") setTimeout(openMetaMaskApp, 900); return res; };   // 签名请求发出后把 MetaMask 带到前台
+  wcProvider = p; return p;
+}
+// 深链触发后留一个手势兜底按钮 (无手势的 intent/universal link 可能被浏览器拦截)
+function armRetry(label, fn) {
+  const b = document.getElementById("login"); if (!b) return;
+  b.textContent = label; b.onclick = () => { b.onclick = null; fn().catch((e) => { console.error(e); setLoginStatus(getWalletErrorMessage(e)); }); };
+}
+async function finishWCSignIn() { const p = await getWalletConnectProvider(); await login(p); sessionStorage.removeItem(WC_FLOW_KEY); }
+async function loginWithWalletConnect() {
+  const p = await getWalletConnectProvider();
+  if (!p.session) {
+    sessionStorage.setItem(WC_FLOW_KEY, "connect");
+    armRetry("MetaMask didn't open? Tap again", loginWithWalletConnect);
+    await p.connect({ namespaces: WC_NAMESPACES });     // → display_uri → 钱包批准 (SDK 要求 init() 后才能读 session / connect)
+  }
+  sessionStorage.setItem(WC_FLOW_KEY, "sign");
+  setLoginStatus("Wallet connected. Approve the login signature in MetaMask…");
+  armRetry("Finish sign-in (opens MetaMask)", finishWCSignIn);
+  await finishWCSignIn();
+}
+// 从 MetaMask 跳回后页面被重载: 有会话则等用户点一下完成签名 (需要手势才能再次拉起 App); 无会话则重新连接
+async function resumeWalletConnectFlow() {
+  try {
+    const p = await getWalletConnectProvider();
+    if (p.session) { setLoginStatus("Wallet connected. Tap to finish signing in."); armRetry("Finish sign-in (opens MetaMask)", finishWCSignIn); }
+    else await loginWithWalletConnect();
+  } catch (e) { console.error("WC resume", e); setLoginStatus(getWalletErrorMessage(e)); }
+}
+
 // 安卓: intent:// 指定包名, 不依赖 App Link 校验; 未安装则回退到 app.link 网页
 function metaMaskIntentLink() {
   const enc = encodeURIComponent(location.origin + location.pathname + "?" + AUTOLOGIN_PARAM + "=1");
   return "intent://metamask.app.link/dapp/" + enc + "#Intent;scheme=https;package=io.metamask;S.browser_fallback_url=" + encodeURIComponent("https://metamask.app.link/dapp/" + enc) + ";end";
 }
 
-async function login() {
-  const ethereumProvider = getInjectedProvider();
+async function login(ethereumProvider) {
+  ethereumProvider = ethereumProvider || getInjectedProvider();
   if (!ethereumProvider || typeof ethereumProvider.request !== "function") {
     alert("未检测到可用的钱包插件，请确认 MetaMask 已安装并启用。");
     return;
@@ -161,7 +212,9 @@ async function login() {
 document.getElementById("login").onclick = async () => {
   if (getInjectedProvider()) return login();
   if (isMobileLike()) {
-    // 裸 metamask:// 只是打开 App, 没有签名请求也回不来 (2026-12-05 修); 改走 app.link 在内置浏览器里续登。
+    // 首选 WalletConnect v2: 拉起 MetaMask App 授权/签名后跳回本页; 中继不可用则回退到 app.link (内置浏览器续登)
+    try { await loginWithWalletConnect(); return; }
+    catch (e) { console.error("WalletConnect failed, fallback to app.link", e); sessionStorage.removeItem(WC_FLOW_KEY); }
     const link = isAndroid() ? metaMaskIntentLink() : metaMaskAppLink();
     setLoginStatus("Opening MetaMask… approve the signature there. You will land on your dashboard inside MetaMask.");
     navigateViaAnchor(link);
@@ -176,6 +229,8 @@ document.getElementById("login").onclick = async () => {
 };
 
 window.addEventListener("DOMContentLoaded", () => {   // 不用 load: 国内网络下外部资源会拖住 load
+  // 从 MetaMask 跳回后若页面被重载: 自动续上 WalletConnect 流程
+  if (isMobileLike() && !getInjectedProvider() && sessionStorage.getItem(WC_FLOW_KEY)) resumeWalletConnectFlow();
   const auto = new URLSearchParams(location.search).get(AUTOLOGIN_PARAM) === "1";
   if (auto) {
     history.replaceState(null, "", location.pathname);

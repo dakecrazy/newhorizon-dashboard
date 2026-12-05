@@ -1,75 +1,133 @@
 <!DOCTYPE html>
-<html lang="zh-CN">
+<html lang="en">
 <head>
-  <meta charset="UTF-8" />
-  <title>newhorizon 仪表盘</title>
-  <style>
-    @import url('https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&display=swap');
-    * { margin: 0; padding: 0; box-sizing: border-box; }
-    body { background: #070a14; color: #eaf0ff; font-family: 'Inter', sans-serif; min-height: 100vh; padding-top: 78px; }
-    .market-bar { position: fixed; top: 0; left: 0; width: 100%; background: rgba(8, 13, 30, 0.94); border-bottom: 1px solid rgba(255,255,255,0.14); z-index: 999; display: flex; align-items: center; gap: 18px; padding: 10px 24px; font-size: 13px; box-shadow: 0 2px 20px rgba(0,0,0,0.45); }
-    .market-item { font-weight: 700; white-space: nowrap; }
-    .market-item .delta { margin-left: 4px; font-weight: 500; color: #8ede9c; }
-    .top-wrap { max-width: 1050px; margin: 0 auto; }
-    .header { display: flex; align-items: center; justify-content: space-between; padding: 16px 24px 8px; }
-    .logo { display: flex; align-items: center; font-weight: 700; font-size: 44px; letter-spacing: -4px; text-shadow: 0 0 40px rgba(255, 255, 255, 0.1); color: #eaf0ff; font-style: italic; }
-    .logo svg { width: 56px; height: 56px; margin: 0 5px; filter: drop-shadow(0 0 20px rgba(100, 100, 255, 0.3)); transition: transform 0.3s ease; }
-    .logo svg:hover { transform: scale(1.05); }
-    .logo svg { width: 56px; height: 56px; }
-    .user-panel { font-size: 14px; color: #b5bcd2; }
-    .primary-btn { border: 1px solid rgba(120, 170, 255, 0.5); background: rgba(8,17,45,0.8); color: white; padding: 8px 14px; border-radius: 10px; cursor: pointer; }
-    .content { max-width: 1050px; margin: 0 auto; padding: 16px 24px; display: grid; grid-template-columns: 1fr; gap: 18px; }
-    #chart { width: 100%; min-height: 320px; border-radius: 14px; background: rgba(9, 17, 32, 0.75); padding: 14px; }
-    #analysis { width: 100%; min-height: 220px; border-radius: 14px; background: rgba(8, 17, 30, 0.72); color: #d1d7e0; padding: 16px; white-space: pre-wrap; font-family: 'Menlo','Monaco',monospace; font-size: 13px; line-height: 1.6; }
-    .footer { max-width: 1050px; margin: 0 auto; padding: 16px 24px 28px; border-top: 1px solid rgba(255,255,255,0.08); color: rgba(215,220,230,0.7); display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 10px; }
-    .contact-item { display: flex; align-items: center; gap: 10px; font-size: 13px; }
-    .contact-item a { color: #8eb6ff; text-decoration: none; }
-  </style>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>newhorizon — strategies</title>
+<style>
+@import url('https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&display=swap');
+* { margin: 0; padding: 0; box-sizing: border-box; }
+:root { --bg:#000; --fg:#fff; --dim:rgba(255,255,255,.55); --dim2:rgba(255,255,255,.35); --line:rgba(255,255,255,.1); --card:rgba(255,255,255,.03); --gold:#f5b544; --blue:#6496ff; }
+body { background: var(--bg); color: var(--fg); font-family: 'Inter', -apple-system, BlinkMacSystemFont, 'Segoe UI', Arial, sans-serif; min-height: 100vh; }
+.wrap { max-width: 1040px; margin: 0 auto; padding: 0 20px 60px; }
+header { display: flex; align-items: center; justify-content: space-between; padding: 18px 0; border-bottom: 1px solid var(--line); }
+.logo { display: flex; align-items: center; font-weight: 700; font-size: 26px; letter-spacing: -1.5px; }
+.logo svg { width: 24px; height: 24px; margin: 0 3px; filter: drop-shadow(0 0 12px rgba(100,100,255,.35)); }
+.user { display: flex; align-items: center; gap: 14px; font-size: 13px; color: var(--dim); }
+.user .addr { font-family: ui-monospace, Menlo, monospace; color: var(--fg); }
+.user button { background: transparent; border: 1px solid var(--line); color: var(--dim); border-radius: 8px; padding: 7px 12px; font: inherit; cursor: pointer; }
+.user button:hover { color: var(--fg); border-color: rgba(255,255,255,.3); }
+.hero { padding: 56px 0 28px; }
+.hero h1 { font-size: clamp(28px, 4.4vw, 46px); font-weight: 700; letter-spacing: -1.4px; line-height: 1.1; max-width: 760px; }
+.hero h1 span { color: var(--gold); }
+.hero p { margin-top: 16px; font-size: 16px; line-height: 1.6; color: var(--dim); max-width: 640px; }
+.card { background: var(--card); border: 1px solid var(--line); border-radius: 16px; padding: 20px 22px; margin-top: 16px; }
+.card h2 { font-size: 14px; font-weight: 600; color: var(--dim); letter-spacing: .2px; margin-bottom: 14px; }
+.legend { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; margin-bottom: 16px; }
+.leg { border: 1px solid var(--line); border-radius: 12px; padding: 12px 14px; }
+.leg .n { font-weight: 600; font-size: 14px; display: flex; align-items: center; gap: 8px; }
+.leg .n i { width: 18px; height: 3px; border-radius: 2px; display: inline-block; }
+.leg .v { font-size: 26px; font-weight: 700; margin-top: 6px; letter-spacing: -.5px; font-variant-numeric: tabular-nums; }
+.leg .s { font-size: 12px; color: var(--dim); margin-top: 4px; font-variant-numeric: tabular-nums; }
+.chartbox { height: 340px; position: relative; }
+.foot { font-size: 11.5px; color: var(--dim2); line-height: 1.6; margin-top: 14px; }
+.steps { display: grid; grid-template-columns: repeat(3, 1fr); gap: 12px; }
+.step { border: 1px solid var(--line); border-radius: 12px; padding: 14px; }
+.step b { display: block; font-size: 14px; margin-bottom: 6px; }
+.step span { font-size: 13px; color: var(--dim); line-height: 1.55; }
+.step .k { color: var(--blue); margin-right: 6px; }
+.member { display: grid; grid-template-columns: 1.4fr 1fr; gap: 20px; align-items: center; }
+.member h3 { font-size: 20px; font-weight: 700; letter-spacing: -.3px; }
+.member p { font-size: 14px; color: var(--dim); line-height: 1.6; margin-top: 8px; }
+.cta { display: flex; flex-direction: column; gap: 10px; }
+.cta a, .cta button { display: block; text-align: center; text-decoration: none; font: inherit; font-weight: 600; font-size: 14px; padding: 13px 18px; border-radius: 10px; cursor: pointer; transition: all .2s; }
+.cta .primary { background: #fff; color: #000; border: 1px solid #fff; }
+.cta .primary:hover { background: rgba(255,255,255,.85); }
+.cta .ghost { background: transparent; color: var(--fg); border: 1px solid rgba(255,255,255,.3); }
+.cta .ghost:hover { border-color: rgba(255,255,255,.6); background: rgba(255,255,255,.05); }
+.tag { display: inline-block; font-size: 11px; font-weight: 600; letter-spacing: .3px; color: var(--gold); border: 1px solid rgba(245,181,68,.4); border-radius: 999px; padding: 3px 9px; margin-bottom: 10px; }
+footer { margin-top: 40px; padding-top: 20px; border-top: 1px solid var(--line); display: flex; justify-content: space-between; flex-wrap: wrap; gap: 12px; font-size: 13px; color: var(--dim); }
+footer a { color: var(--blue); text-decoration: none; }
+#status { font-size: 13px; color: var(--dim); min-height: 18px; margin-top: 10px; }
+@media (max-width: 720px) { .steps, .member { grid-template-columns: 1fr; } .legend { grid-template-columns: 1fr; } .hero { padding-top: 36px; } }
+</style>
 </head>
 <body>
-  <div class="market-bar">
-    <div class="market-item">BTC: <span id="price-btc">--</span></div>
-    <div class="market-item">ETH: <span id="price-eth">--</span></div>
-    <div class="market-item">TSLA: <span id="price-tsla">--</span></div>
-    <div class="market-item">NVDA: <span id="price-nvda">--</span></div>
-    <div class="market-item">XAUT: <span id="price-xaut">--</span></div>
-    <div class="market-item" id="market-status">数据更新中...</div>
+<div class="wrap">
+<header>
+  <div class="logo"><span>newh</span><svg viewBox="0 0 120 120"><defs><mask id="cm"><rect width="100%" height="100%" fill="black"/><circle cx="60" cy="60" r="50" fill="white"/></mask></defs><image href="blackhole.jpg" x="0" y="0" width="120" height="120" preserveAspectRatio="xMidYMid slice" mask="url(#cm)" transform="translate(5px, 8px)"/></svg><span>rizon</span></div>
+  <div class="user"><span class="addr" id="user-address">—</span><button id="logout">Sign out</button></div>
+</header>
+
+<section class="hero">
+  <h1>Systematic crypto execution, <span>engineered from research</span>.</h1>
+  <p>Two strategies from the NewHorizon research lab — a fixed isolated-margin ladder and a transformer + PPO policy — running on the same execution engine, on Hyperliquid perpetuals.</p>
+</section>
+
+<div class="card">
+  <h2>Growth of $10,000 · research backtest · Jan 2019 → Sep 2026</h2>
+  <div class="legend">
+    <div class="leg"><div class="n"><i style="background:var(--gold)"></i>Policy Lab Champion</div><div class="v" id="v-champ">—</div><div class="s" id="s-champ">—</div></div>
+    <div class="leg"><div class="n"><i style="background:var(--blue)"></i>Transformer + PPO</div><div class="v" id="v-rl">—</div><div class="s" id="s-rl">—</div></div>
   </div>
+  <div class="chartbox"><canvas id="chart"></canvas></div>
+  <div class="foot">Research backtest on Hyperliquid-sourced perpetual data, net of funding and fees. Not a forecast and not a guarantee of future results. The 14-asset universe was selected with 2026 liquidity information (hindsight); on a point-in-time universe the champion returns ≈8% CAGR. Out-of-sample 2025 → 2026 is negative for both strategies. Trading perpetuals with leverage can lose your entire margin.</div>
+</div>
 
-  <div class="top-wrap">
-    <div class="header">
-      <div class="logo">
-        <span>newh</span>
-        <svg viewBox="0 0 120 120">
-          <defs>
-            <mask id="circle-mask">
-              <rect width="100%" height="100%" fill="black"/>
-              <circle cx="60" cy="60" r="50" fill="white"/>
-            </mask>
-          </defs>
-          <image href="blackhole.jpg" x="0" y="0" width="120" height="120" preserveAspectRatio="xMidYMid slice" mask="url(#circle-mask)" transform="translate(5px, 8px)"/>
-        </svg>
-        <span>rizon</span>
-      </div>
-      <div class="user-panel">
-        用户: <span id="user-address">-</span>
-        <button id="logout" class="primary-btn">登出</button>
-      </div>
-    </div>
-
-    <div class="content">
-      <canvas id="chart"></canvas>
-      <pre id="analysis">加载分析中...</pre>
-    </div>
-
-    <div class="footer">
-      <div>Powered by <strong>sanrenxing</strong></div>
-      <div class="contact-item">📧 <a href="mailto:newhorizongroup123@gmail.com">newhorizongroup123@gmail.com</a></div>
-      <div class="contact-item">💬 <a href="https://discord.com/channels/1480235046567936252/1485041630645059594" target="_blank">Discord 社群</a></div>
-    </div>
+<div class="card">
+  <h2>How it works</h2>
+  <div class="steps">
+    <div class="step"><b><span class="k">01</span>Connect MetaMask</b><span>Sign in with your wallet. No account, no password.</span></div>
+    <div class="step"><b><span class="k">02</span>Authorize a Hyperliquid API wallet</b><span>A trade-only key generated for you. It can place and cancel orders — it can never withdraw or transfer funds.</span></div>
+    <div class="step"><b><span class="k">03</span>Start your bucket</b><span>One engine, fixed risk rules, isolated margin. Start or pause anytime. You see only your own curve.</span></div>
   </div>
+</div>
 
-  <script src="https://cdn.jsdelivr.net/npm/chart.js"></script>
-  <script src="app-dashboard.js"></script>
+<div class="card member">
+  <div>
+    <span class="tag">NEU MEMBERSHIP</span>
+    <h3>Paid monthly in NEU. Holders pay from their balance.</h3>
+    <p>Membership is a monthly fee in NEU. If you already hold NEU, no additional purchase is needed — the fee is paid from your holdings. New members buy NEU on Uniswap (ETH pair) first. Each payment unlocks your personal trading bucket for 30 days.</p>
+  </div>
+  <div class="cta">
+    <a class="primary" href="https://app.uniswap.org/swap?outputCurrency=0xf0bfdaf831733055E413CD785C723D1bFDA1A6E7&chain=mainnet" target="_blank" rel="noopener">Get NEU on Uniswap</a>
+    <button class="ghost" id="check">I hold NEU — check membership</button>
+    <div id="status"></div>
+  </div>
+</div>
+
+<footer>
+  <div>Powered by <b>sanrenxing</b> · only you are in the wilderness, you truly understand your place in this world</div>
+  <div><a href="mailto:newhorizongroup123@gmail.com">newhorizongroup123@gmail.com</a> · <a href="https://discord.com/channels/1480235046567936252/1485041630645059594" target="_blank" rel="noopener">Discord</a></div>
+</footer>
+</div>
+
+<script src="https://cdn.jsdelivr.net/npm/chart.js"></script>
+<script>
+const $ = id => document.getElementById(id);
+const addr = localStorage.getItem("dashboardAddress") || sessionStorage.getItem("dashboardAddress");
+if (addr) $("user-address").textContent = addr.slice(0, 6) + "…" + addr.slice(-4);
+$("logout").onclick = () => { ["dashboardToken","dashboardAddress"].forEach(k => { localStorage.removeItem(k); sessionStorage.removeItem(k); }); location.href = "index.html"; };
+const fmt$ = v => "$" + Math.round(v).toLocaleString("en-US");
+fetch("curves.json").then(r => r.json()).then(D => {
+  const ch = D.champion, rl = D.rl_best; const labels = ch.map(p => new Date(p[0]).toISOString().slice(0, 7));
+  const yc = ch.map(p => p[1]), yr = rl.map(p => p[1]);
+  const yrs = 7.67, cagr = v => ((v / 10000) ** (1 / yrs) - 1);
+  $("v-champ").textContent = fmt$(yc[yc.length - 1]); $("s-champ").textContent = "CAGR " + (cagr(yc[yc.length-1])*100).toFixed(1) + "% · Sharpe 0.61 · max drawdown −22.6% · 3,885 trades";
+  $("v-rl").textContent = fmt$(yr[yr.length - 1]); $("s-rl").textContent = "CAGR " + (cagr(yr[yr.length-1])*100).toFixed(1) + "% · Sharpe 0.56 · max drawdown −23.2% · 8,155 trades";
+  new Chart($("chart"), { type: "line", data: { labels, datasets: [
+    { label: "Policy Lab Champion", data: yc, borderColor: "#f5b544", backgroundColor: "rgba(245,181,68,.08)", fill: true, borderWidth: 2, pointRadius: 0, tension: .25 },
+    { label: "Transformer + PPO", data: yr.slice(0, yc.length), borderColor: "#6496ff", backgroundColor: "rgba(100,150,255,.07)", fill: true, borderWidth: 2, pointRadius: 0, tension: .25 } ] },
+    options: { responsive: true, maintainAspectRatio: false, interaction: { mode: "index", intersect: false },
+      plugins: { legend: { display: false }, tooltip: { callbacks: { label: c => c.dataset.label + ": " + fmt$(c.parsed.y) } } },
+      scales: { x: { grid: { display: false }, ticks: { color: "rgba(255,255,255,.35)", autoSkip: false, maxRotation: 0, callback: (v, i) => labels[i].endsWith("-01") ? labels[i].slice(0, 4) : "" } },
+                y: { grid: { color: "rgba(255,255,255,.06)" }, ticks: { color: "rgba(255,255,255,.45)", callback: v => "$" + (v >= 1000 ? (v/1000) + "k" : v) } } } } });
+}).catch(e => { $("status").textContent = "Chart data unavailable: " + e.message; });
+$("check").onclick = async () => {
+  if (!window.ethereum) { $("status").textContent = "MetaMask not detected."; return; }
+  const a = (await window.ethereum.request({ method: "eth_requestAccounts" }))[0];
+  $("status").textContent = "Membership check opens with the trading bucket (phase 2). Your wallet: " + a.slice(0, 6) + "…" + a.slice(-4);
+};
+</script>
 </body>
 </html>

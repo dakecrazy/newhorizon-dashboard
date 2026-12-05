@@ -73,12 +73,12 @@ async function verify(req, env) {
     return jsonResponse({ ok: false }, { status: 401 });
   }
 
-  const whitelist = env.ALLOWED_ADDRESSES
-    .split(",")
-    .map(a => a.toLowerCase());
-
-  if (!whitelist.includes(address.toLowerCase())) {
-    return jsonResponse({ ok: false }, { status: 403 });
+  // 2026-12: 登录对所有人开放。可选：设置 ALLOWED_ADDRESSES (逗号分隔) 则恢复白名单；未设置 = 放行。
+  if (env.ALLOWED_ADDRESSES && env.ALLOWED_ADDRESSES.trim()) {
+    const whitelist = env.ALLOWED_ADDRESSES.split(",").map(a => a.trim().toLowerCase()).filter(Boolean);
+    if (whitelist.length && !whitelist.includes(address.toLowerCase())) {
+      return jsonResponse({ ok: false }, { status: 403 });
+    }
   }
 
   await env.NEWHORIZON_WORKER.delete(nonceKey);

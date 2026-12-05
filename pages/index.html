@@ -34,15 +34,15 @@
  text-shadow: 0 0 40px rgba(255, 255, 255, 0.1);
  }
 
- .logo svg {
+ .logo svg, .logo canvas {
  width: 120px;
  height: 120px;
  margin: 0 5px;
  filter: drop-shadow(0 0 20px rgba(100, 100, 255, 0.3));
  transition: transform 0.3s ease;
  }
-
- .logo svg:hover {
+ .logo canvas { display: block; }
+ .logo canvas:hover, .logo svg:hover {
  transform: scale(1.05);
  }
 
@@ -226,25 +226,16 @@
  <div class="logo">
  <span>newh</span>
 
- <!-- o = 黑洞 -->
- <svg viewBox="0 0 120 120">
+ <!-- o = 黑洞（WebGL 粒子；无 WebGL 时回退到原图） -->
+ <canvas id="blackhole" width="120" height="120" aria-label="black hole"></canvas>
+ <svg id="blackhole-fallback" viewBox="0 0 120 120" style="display:none">
  <defs>
  <mask id="circle-mask">
  <rect width="100%" height="100%" fill="black"/>
  <circle cx="60" cy="60" r="50" fill="white"/>
  </mask>
  </defs>
-
- <image
- href="blackhole.jpg"
- x="0"
- y="0"
- width="120"
- height="120"
- preserveAspectRatio="xMidYMid slice"
- mask="url(#circle-mask)"
- transform="translate(5px, 8px)"
- />
+ <image href="blackhole.jpg" x="0" y="0" width="120" height="120" preserveAspectRatio="xMidYMid slice" mask="url(#circle-mask)" transform="translate(5px, 8px)"/>
  </svg>
 
  <span>rizon</span>
@@ -288,6 +279,7 @@
  <script src="https://cdn.jsdelivr.net/npm/chart.js"></script>
  <script src="https://unpkg.com/@walletconnect/web3-provider@1.8.0/dist/umd/index.min.js"></script>
  <script src="https://unpkg.com/@walletconnect/qrcode-modal@1.8.0/dist/umd/index.min.js"></script>
- <script src="app.js"></script>
+ <script src="blackhole.js"></script>
+<script src="app.js"></script>
 </body>
 </html>

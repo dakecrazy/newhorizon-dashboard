@@ -1,6 +1,21 @@
 import { verifyMessage } from "@ethersproject/wallet";
 import jwt from "@tsndr/cloudflare-worker-jwt";
 
+// JWT: 首选非对称 ES256 — env.JWT_SECRET = 私钥 JWK 的 JSON 字符串 (签发); 引擎服务器只拿公钥 (cloudflare/jwt_pub.jwk) 验签。
+// 兼容旧部署: 若 JWT_SECRET 是普通字符串则退回 HS256。本库算法必须显式传 (默认 HS256, EC JWK 配默认算法会报 Invalid JWK kty)。
+function jwtKey(env) {
+  try {
+    const k = JSON.parse(env.JWT_SECRET);
+    if (k && typeof k === "object" && k.kty) {
+      // 验签必须用公钥 (私钥 JWK 的 key_ops 是 sign, WebCrypto 不允许拿它做 verify): 去掉 d
+      const pub = Object.fromEntries(Object.entries(k).filter(([n]) => n !== "d")); pub.key_ops = ["verify"];
+      return { key: k, verifyKey: pub, alg: "ES256" };
+    }
+  } catch {}
+  return { key: env.JWT_SECRET, verifyKey: env.JWT_SECRET, alg: "HS256" };
+}
+const TOKEN_TTL_S = 24 * 3600;
+
 export default {
   async fetch(req, env) {
     const url = new URL(req.url);
@@ -87,9 +102,10 @@ async function verify(req, env) {
   // 分流角色: owner (站点所有者, 免月费) / member (月费有效) / guest
   const m = await getMembership(env, address);
   const role = roleFor(env, address, m.member);
+  const { key, alg } = jwtKey(env);
   const token = await jwt.sign(
-    { sub: address, role, exp: Math.floor(Date.now() / 1000) + 3600 },
-    env.JWT_SECRET
+    { sub: address, role, exp: Math.floor(Date.now() / 1000) + TOKEN_TTL_S },
+    key, alg
   );
   return jsonResponse({ ok: true, token, role, member: role === "owner" || m.member, until: m.until });
 }
@@ -150,7 +166,8 @@ async function getMembership(env, address) {
 
 async function authedAddress(req, env) {
   const token = req.headers.get("Authorization")?.replace("Bearer ", "");
-  if (!token || !(await jwt.verify(token, env.JWT_SECRET))) return null;
+  const { verifyKey, alg } = jwtKey(env);
+  if (!token || !(await jwt.verify(token, verifyKey, alg))) return null;
   const decoded = jwt.decode(token); // 本库 decode() 返回 { header, payload }
   const sub = decoded?.payload?.sub;
   return sub ? String(sub).toLowerCase() : null;
@@ -209,7 +226,8 @@ async function update(req, env) {
 
 async function data(req, env) {
   const token = req.headers.get("Authorization")?.replace("Bearer ", "");
-  if (!token || !(await jwt.verify(token, env.JWT_SECRET))) {
+  const { verifyKey, alg } = jwtKey(env);
+  if (!token || !(await jwt.verify(token, verifyKey, alg))) {
     return new Response("Unauthorized", { status: 401 });
   }
 

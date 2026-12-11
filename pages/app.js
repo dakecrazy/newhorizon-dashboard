@@ -128,22 +128,19 @@ function armRetry(label, fn) {
   b.textContent = label; b.onclick = () => { b.onclick = null; fn().catch((e) => { console.error(e); setLoginStatus(getWalletErrorMessage(e)); }); };
 }
 async function finishWCSignIn() { const p = await getWalletConnectProvider(); await login(p); sessionStorage.removeItem(WC_FLOW_KEY); }
-// 旧会话可能已被手机端删除/过期 (SDK 不知道): 限时探测, 没回应就丢弃重建, 否则请求会石沉大海、二维码也不出
-async function ensureLiveWCSession(p, label) {
+// 旧会话不可信: 钱包端可能早已删除, 而 SDK 的 eth_requestAccounts 只读本地缓存 (不问钱包),
+// "探测存活"永远通过 → personal_sign 发给没人听的会话 → 页面一直 Waiting、二维码不出 (用户实测: 清站点数据才恢复)。
+// 登录一律重新配对: 丢弃本地会话 → connect() 必然触发 display_uri → 出二维码 / 拉起 App。
+async function freshWCProvider(p) {
   if (!p.session) return p;
-  setLoginStatus(label || "Waiting for your phone (previous session)…");
-  const alive = await Promise.race([
-    p.request({ method: "eth_requestAccounts" }).then((a) => Array.isArray(a) && a.length > 0, () => false),
-    new Promise((r) => setTimeout(() => r(false), 6000)),
-  ]);
-  if (alive) return p;
-  try { await p.disconnect(); } catch (e) { console.warn("WC disconnect", e); }
-  if (p.session) Object.keys(localStorage).filter((k) => k.startsWith("wc@2:ethereum-provider")).forEach((k) => localStorage.removeItem(k));
+  const gone = Promise.resolve(p.disconnect()).catch((e) => console.warn("WC disconnect", e));
+  await Promise.race([gone, new Promise((r) => setTimeout(r, 3000))]);
+  Object.keys(localStorage).filter((k) => k.startsWith("wc@2:")).forEach((k) => localStorage.removeItem(k));
   wcProvider = null;
   return getWalletConnectProvider();
 }
 async function loginWithWalletConnect() {
-  const p = await ensureLiveWCSession(await getWalletConnectProvider(), "Waiting for MetaMask (previous session)…");
+  const p = await freshWCProvider(await getWalletConnectProvider());
   if (!p.session) {
     sessionStorage.setItem(WC_FLOW_KEY, "connect");
     armRetry("MetaMask didn't open? Tap again", loginWithWalletConnect);
@@ -171,8 +168,8 @@ async function showQr(uri) {
 }
 function hideQr() { const ov = document.getElementById("wc-qr"); if (ov) ov.remove(); }
 async function loginWithWalletConnectQR() {
-  const p = await ensureLiveWCSession(await getWalletConnectProvider());
-  if (!p.session) {   // 已有会话 (上次扫码过) 则直接签名, 不再出二维码
+  const p = await freshWCProvider(await getWalletConnectProvider());   // 每次都重新配对 → 一定出二维码 (旧会话的签名请求可能无人应答)
+  if (!p.session) {
     setLoginStatus("Scan the QR code with MetaMask on your phone…");
     try { await p.connect({ namespaces: WC_NAMESPACES }); } finally { hideQr(); }
   }

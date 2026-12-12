@@ -4,40 +4,80 @@
 <meta charset="UTF-8" />
 <meta name="viewport" content="width=device-width, initial-scale=1" />
 <title>newhorizon — your bucket</title>
+<link media="print" onload="this.media='all'" href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&display=swap" rel="stylesheet">
 <style>
-@import url('https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&display=swap');
-* { margin: 0; padding: 0; box-sizing: border-box; }
-:root { --dim:rgba(255,255,255,.55); --dim2:rgba(255,255,255,.35); --line:rgba(255,255,255,.1); --card:rgba(255,255,255,.03); --gold:#f5b544; --blue:#6496ff; }
+* { margin:0; padding:0; box-sizing:border-box; }
+:root { --dim:rgba(255,255,255,.55); --dim2:rgba(255,255,255,.35); --line:rgba(255,255,255,.1); --card:rgba(255,255,255,.03); --gold:#f5b544; --green:#4ade80; --red:#f87171; }
 body { background:#000; color:#fff; font-family:'Inter', -apple-system, BlinkMacSystemFont, 'Segoe UI', Arial, sans-serif; min-height:100vh; }
-.wrap { max-width: 860px; margin: 0 auto; padding: 0 20px 60px; }
+.wrap { max-width: 980px; margin: 0 auto; padding: 0 20px 60px; }
 header { display:flex; align-items:center; justify-content:space-between; padding:18px 0; border-bottom:1px solid var(--line); }
 .logo { font-weight:700; font-size:26px; letter-spacing:-1.5px; }
 .logo b { color: var(--gold); }
 .user { display:flex; align-items:center; gap:14px; font-size:13px; color:var(--dim); }
 .user .addr { font-family: ui-monospace, Menlo, monospace; color:#fff; }
 .user button { background:transparent; border:1px solid var(--line); color:var(--dim); border-radius:8px; padding:7px 12px; font:inherit; cursor:pointer; }
-h1 { font-size: 30px; font-weight:700; letter-spacing:-1px; margin: 44px 0 6px; }
+h1 { font-size: 30px; font-weight:700; letter-spacing:-1px; margin: 34px 0 4px; }
 .sub { color: var(--dim); font-size: 14px; }
-.card { background: var(--card); border:1px solid var(--line); border-radius:16px; padding:20px 22px; margin-top:16px; }
-.card h2 { font-size:14px; font-weight:600; color:var(--dim); margin-bottom:12px; }
+.card { background: var(--card); border:1px solid var(--line); border-radius:16px; padding:18px 20px; margin-top:14px; }
+.card h2 { font-size:13px; font-weight:600; color:var(--dim); text-transform:uppercase; letter-spacing:.6px; margin-bottom:12px; }
 .row { display:flex; justify-content:space-between; align-items:center; gap:12px; flex-wrap:wrap; }
 .kv { display:grid; grid-template-columns: 1fr 1fr; gap:12px; }
 .kv div { border:1px solid var(--line); border-radius:12px; padding:12px 14px; }
 .kv .k { font-size:11px; color:var(--dim2); text-transform:uppercase; letter-spacing:.4px; }
 .kv .v { font-size:18px; font-weight:600; margin-top:4px; font-variant-numeric: tabular-nums; }
-.ok { color:#4ade80; } .off { color:var(--dim2); }
-.btn { display:inline-block; background:#fff; color:#000; border:1px solid #fff; font:inherit; font-weight:600; font-size:14px; padding:12px 18px; border-radius:10px; cursor:pointer; text-decoration:none; }
+.ok { color:var(--green); } .off { color:var(--dim2); }
+.btn { display:inline-flex; align-items:center; justify-content:center; background:#fff; color:#000; border:1px solid #fff; font:inherit; font-weight:600; font-size:14px; padding:12px 18px; border-radius:10px; cursor:pointer; text-decoration:none; white-space:nowrap; }
 .btn.ghost { background:transparent; color:#fff; border-color:rgba(255,255,255,.3); }
-#status { font-size:13px; color:var(--dim); min-height:18px; margin-top:10px; }
-.foot { font-size:11.5px; color:var(--dim2); line-height:1.6; margin-top:14px; }
+.btn:disabled { opacity:.45; cursor:default; }
+#status, #bucket-msg { font-size:13px; color:var(--dim); min-height:18px; margin-top:10px; }
+/* bucket strip */
+.strip { display:grid; grid-template-columns: 1.3fr 1fr 1fr 1fr auto; gap:12px; align-items:stretch; margin-top:18px; }
+.cell { border:1px solid var(--line); border-radius:12px; padding:12px 14px; }
+.cell .k { font-size:11px; color:var(--dim2); text-transform:uppercase; letter-spacing:.4px; }
+.cell .v { font-size:20px; font-weight:600; margin-top:4px; font-variant-numeric: tabular-nums; }
+.cell .v.sm { font-size:15px; }
+.cell .k2 { font-size:11px; color:var(--dim2); margin-top:4px; }
+.cell.actions { display:flex; gap:8px; align-items:center; justify-content:flex-end; }
+.livedot { display:inline-block; width:7px; height:7px; border-radius:50%; background:var(--green); margin-right:6px; vertical-align:middle; }
+.livedot.paused { background:var(--gold); } .livedot.off { background:var(--dim2); }
+/* tables */
+.scroll { overflow-x:auto; }
+table { width:100%; border-collapse:collapse; font-size:13px; }
+th { text-align:right; font-weight:500; color:var(--dim2); font-size:11px; text-transform:uppercase; letter-spacing:.4px; padding:6px 8px; border-bottom:1px solid var(--line); white-space:nowrap; }
+td { text-align:right; padding:9px 8px; border-bottom:1px solid rgba(255,255,255,.05); font-variant-numeric: tabular-nums; white-space:nowrap; }
+th:first-child, td:first-child { text-align:left; padding-left:0; } th:last-child, td:last-child { padding-right:0; }
+.side { display:inline-block; font-size:11px; font-weight:600; padding:2px 7px; border-radius:6px; }
+.long { background:rgba(74,222,128,.12); color:var(--green); }
+.pos { color:var(--green); } .neg { color:var(--red); } .dim { color:var(--dim); }
+.mono { font-family: ui-monospace, Menlo, monospace; font-size:12.5px; }
+.grid2 { display:grid; grid-template-columns: 1.6fr 1fr; gap:14px; margin-top:14px; }
+.grid2 .card { margin-top:0; }
+.chartbox { height: 260px; }
+.stats { display:grid; grid-template-columns: 1fr 1fr; gap:10px; }
+.stats div { border:1px solid var(--line); border-radius:10px; padding:10px 12px; }
+.stats .k { font-size:10.5px; color:var(--dim2); text-transform:uppercase; letter-spacing:.4px; }
+.stats .v { font-size:16px; font-weight:600; margin-top:3px; font-variant-numeric: tabular-nums; }
+.foot { font-size:11.5px; color:var(--dim2); line-height:1.6; margin-top:16px; }
+.side.short { background:rgba(248,113,113,.12); color:var(--red); }
+/* gengfu signal meters */
+.sig { margin: 0 0 16px; }
+.sig-row { display:grid; grid-template-columns: 84px 1fr 190px; gap:12px; align-items:center; margin: 9px 0; }
+.sig-k { font-size:12px; color:var(--dim); }
+.meter { position:relative; height:8px; border-radius:4px; background:rgba(255,255,255,.08); }
+.meter .fill { height:100%; border-radius:4px; background:rgba(255,255,255,.28); transition:width .4s; }
+.meter .fill.on { background:var(--gold); }
+.meter .mark { position:absolute; top:-4px; width:2px; height:16px; background:rgba(255,255,255,.4); }
+.meter .mark.enter { background:var(--green); }
+.sig-v { font-size:12px; color:var(--dim); font-variant-numeric:tabular-nums; text-align:right; }
+.sig-v.pos { color:var(--green); }
+.sig-meta { font-size:12px; color:var(--dim2); margin-top:4px; line-height:1.5; }
+@media (max-width: 900px) { .grid2 { grid-template-columns: 1fr; } .strip { grid-template-columns: 1fr 1fr; } .cell.actions { grid-column: 1 / -1; justify-content:stretch; } .cell.actions .btn { flex:1; } }
 @media (max-width: 720px) {
   .wrap { padding: 0 14px 40px; } header { padding: 14px 0; } .logo { font-size: 22px; } .user { gap: 10px; font-size: 12px; } .user button { padding: 7px 10px; font-size: 12px; }
-  h1 { font-size: 26px; margin: 28px 0 4px; } .sub { font-size: 13px; }
-  .card { padding: 16px 14px; } .kv { gap: 10px; } .kv div { padding: 10px 12px; } .kv .v { font-size: 16px; }
-  .btn { padding: 14px 16px; font-size: 14px; } .row { gap: 10px; }
-  .foot { font-size: 11px; }
+  h1 { font-size: 26px; margin: 24px 0 4px; } .sub { font-size: 13px; } .card { padding: 14px 12px; } .chartbox { height: 220px; }
+  .cell .v { font-size: 17px; } .btn { padding: 14px 16px; font-size: 14px; }
 }
-@media (max-width: 420px) { .kv { grid-template-columns: 1fr; } }
+@media (max-width: 420px) { .kv { grid-template-columns: 1fr; } .strip { grid-template-columns: 1fr; } }
 </style>
 </head>
 <body>
@@ -46,8 +86,41 @@ h1 { font-size: 30px; font-weight:700; letter-spacing:-1px; margin: 44px 0 6px; 
   <div class="logo">newh<b>o</b>rizon</div>
   <div class="user"><span class="addr" id="user-address">—</span><button id="logout">Sign out</button></div>
 </header>
-<h1>Your trading bucket</h1>
-<div class="sub">One isolated bucket, one fixed engine. You see only your own curve.</div>
+<h1>Your bucket</h1>
+<div class="sub">One isolated bucket, one engine. Gengfu — a BTC hourly timing model · Hyperliquid. You see only your own curve.</div>
+
+<div class="strip">
+  <div class="cell"><div class="k">Engine</div><div class="v sm off" id="eng-state">—</div><div class="k2" id="eng-sub">—</div></div>
+  <div class="cell"><div class="k">NAV</div><div class="v" id="nav">—</div><div class="k2" id="nav-sub">—</div></div>
+  <div class="cell"><div class="k">Unrealized PnL</div><div class="v" id="upnl">—</div><div class="k2" id="upnl-sub">—</div></div>
+  <div class="cell"><div class="k">Available</div><div class="v" id="avail">—</div><div class="k2" id="avail-sub">—</div></div>
+  <div class="cell actions"><button class="btn" id="toggle" data-act="start" disabled>Start engine</button></div>
+</div>
+<div id="bucket-msg" style="margin:8px 2px 0"></div>
+
+<div class="card">
+  <h2>Positions · model signal</h2>
+  <div class="sig" id="signal" hidden></div>
+  <div class="scroll"><table>
+    <thead id="pos-head"><tr><th>Asset</th><th>Side</th><th>Size · notional</th><th>Entry</th><th>Mark</th><th>Leverage</th><th>uPnL</th><th>ROI</th><th>Opened</th><th>Next decision</th></tr></thead>
+    <tbody id="pos-body"><tr><td colspan="10" class="dim" style="text-align:left;padding:14px 0">Loading…</td></tr></tbody>
+  </table></div>
+  <div class="foot" id="pos-note-gengfu">Gengfu decides once per hour, 90 seconds after the hour closes. The long head enters above its entry threshold and exits below its exit threshold; the short head works the same way; both active means flat. Notional is fixed at entry at 1× of bucket equity — there is no stop-loss order and no take-profit order: a position is closed by the exit signal only.</div>
+  <div class="foot" id="pos-note-ladder" hidden>Episodes open at the 4h bar close, add at −6% / −15%, stop trails under the average entry. No take-profit order: exits are stop, time, or top of ladder. Liquidation is exchange-side isolated.</div>
+</div>
+
+<div class="grid2">
+  <div class="card"><h2>Bucket equity</h2><div class="chartbox"><canvas id="eq"></canvas></div></div>
+  <div class="card"><h2>Since start</h2><div class="stats" id="stats"><div><div class="k">Loading</div><div class="v">—</div></div></div></div>
+</div>
+
+<div class="card">
+  <h2>Recent closed trades</h2>
+  <div class="scroll"><table>
+    <thead id="tr-head"><tr><th>Asset</th><th>Exit</th><th>k / nt</th><th>Avg entry</th><th>Exit price</th><th>PnL</th><th>Fees</th><th>R</th><th>Reason</th><th>Streak</th></tr></thead>
+    <tbody id="tr-body"><tr><td colspan="10" class="dim" style="text-align:left;padding:14px 0">Loading…</td></tr></tbody>
+  </table></div>
+</div>
 
 <div class="card">
   <h2>Membership</h2>
@@ -62,22 +135,13 @@ h1 { font-size: 30px; font-weight:700; letter-spacing:-1px; margin: 44px 0 6px; 
   <div id="status"></div>
 </div>
 
-<div class="card">
-  <h2>Engine</h2>
-  <div class="kv">
-    <div><div class="k">Strategy</div><div class="v">Policy Lab ladder</div></div>
-    <div><div class="k">Universe</div><div class="v">BTC · ETH</div></div>
-    <div><div class="k">Top leverage</div><div class="v">3× (isolated)</div></div>
-    <div><div class="k">Size</div><div class="v">2×</div></div>
-  </div>
-  <div class="row" style="margin-top:14px"><span class="sub">Bucket status</span><span class="v off" id="bucket">provisioning</span></div>
-  <div id="status2" class="sub" style="margin-top:10px">Step 2 — Hyperliquid API wallet authorization and start/pause controls open here next. Your keys never leave your browser; the engine only gets a trade-only agent.</div>
+<div class="foot" id="foot-gengfu">Trading perpetual futures involves substantial risk of loss; a 1× long or short can lose more than the unrealized figure shown during fast moves. Gengfu is a BTC-only hourly timing model (two LightGBM heads on 4-hour features). Its own backtest (2019-01 → 2026-09, net of 6 bp per side and funding, fills at the signal-bar close): +51.6%/yr over the full sample and +31.9%/yr strict out-of-sample 2021→, Sharpe 1.01, max drawdown −41.8% — but the full-sample multiple is the best of 10 seeds (median ×26 vs ×54), 2025 and 2026-to-September were negative on average across seeds (−4.7% and −6.8%), the gain did not replicate across 14 coins (7/14), and fills at the signal close are optimistic. The live bucket fixes notional at entry, which compounds about 1.7–3.4 pp/yr slower than the backtest's continuous 1×. Backtests are not forecasts. Membership fees are non-refundable once the month is credited. The engine trades only your own Hyperliquid account through a trade-only API wallet and can never withdraw.</div>
+<div class="foot" id="foot-ladder" hidden>Trading perpetual futures with leverage involves substantial risk of loss. Backtests are not forecasts: 14-asset universe selected on 2026 liquidity (look-ahead) — CAGR 21.3% / Sharpe 0.61 / max DD −22.6%; PIT universe ≈ 8% CAGR; 2025+ out-of-sample negative. Membership fees are non-refundable once the month is credited. The engine trades only your own Hyperliquid account through a trade-only API wallet and can never withdraw.</div>
 </div>
-
-<div class="foot">Trading perpetual futures with leverage involves substantial risk of loss. Backtests are not forecasts. Membership fees are non-refundable once the month is credited.</div>
-</div>
+<script src="https://cdn.jsdelivr.net/npm/chart.js"></script>
 <script src="membership.js"></script>
 <script src="chrome.js"></script>
+<script src="bucket.js"></script>
 <script>
 const $ = id => document.getElementById(id);
 const session = memberSession();
@@ -96,8 +160,7 @@ async function refresh() {
     if (owner) {
       $("renew").style.display = "none";
       if (!$("panel")) { const a = document.createElement("a"); a.id = "panel"; a.className = "btn ghost"; a.href = "https://trader.newhorizon.hk/"; a.textContent = "Open engine panel"; $("renew").parentNode.appendChild(a); }
-      $("bucket").textContent = "owner bucket"; $("bucket").className = "v ok";
-    } else if (!status.member) { $("bucket").textContent = "paused (membership inactive)"; $("bucket").className = "v off"; }
+    }
   } catch (e) { $("m-status").textContent = "error: " + e.message; $("m-status").className = "v off"; }
 }
 refresh();

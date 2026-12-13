@@ -239,9 +239,10 @@ async function signTypedData(address, typed, onStatus) {
       if (mobile) throw new Error("wallet-timeout");
       if (onStatus) onStatus("No response from your wallet — the login session is probably stale. Scan the QR code with MetaMask on your phone to re-link; the approval signature follows right after.");
     } else {                                          // 钱包 / SDK 明确拒绝
-      if (!/request\(\) (method|chainId)|active chainId/i.test(errDetail(e)) || mobile) throw wcErr("wallet-rejected", e);   // 用户拒绝或其它原因: 把真实原因报出来
+      // 「must provide (a permitted) Ethereum address」= 钱包在签名所在的链上没给本站任何账户 (MetaMask 手机端按链分别记权限) → 同样走重新扫码
+      if (!/request\(\) (method|chainId)|active chainId|must provide (an? )?(permitted )?Ethereum address/i.test(errDetail(e)) || mobile) throw wcErr("wallet-rejected", e);   // 用户拒绝或其它原因: 把真实原因报出来
       // 这条会话没有授权这类请求 / 这条链 (钱包批准连接时没带上) → 重新扫码配对后再发一次
-      if (onStatus) onStatus("This wallet link does not cover this request — scan the QR code with MetaMask on your phone to re-link; the approval signature follows right after.");
+      if (onStatus) onStatus("The wallet has not granted this site your account on " + chainName(CHAIN) + " (the network the approval is signed on). Scan the QR code with MetaMask on your phone to re-link (approve the network when asked); the approval signature follows right after.");
     }
   }
   await reLinkWallet(p, [CHAIN]);

@@ -191,13 +191,13 @@ async function signTypedData(address, typed, onStatus) {
     if (!accs.some((a) => sameAddr(a, address))) {                  // 插件里有这个账户, 但本站还没连过 → 让插件弹"连接"确认
       if (onStatus) onStatus("Connecting to the MetaMask extension…");
       try { accs = (await inj.request({ method: "eth_requestAccounts" })) || []; }
-      catch (e) { throw new Error("wallet-rejected"); }
+      catch (e) { throw wcErr("wallet-rejected", e); }
     }
     const acc = accs.find((a) => sameAddr(a, address));
     if (!acc) throw new Error("wrong-account");                     // 插件当前选的是别的账户
     if (onStatus) onStatus("Confirm the signature in the MetaMask window…");
     try { return await WCSUB.withTimeout(inj.request({ method: "eth_signTypedData_v4", params: [acc, json] }), WC_SIGN_TIMEOUT_MS, "wallet-timeout"); }
-    catch (e) { throw new Error(String(e && e.message) === "wallet-timeout" ? "wallet-timeout" : "wallet-rejected"); }
+    catch (e) { throw (String(e && e.message) === "wallet-timeout") ? new Error("wallet-timeout") : wcErr("wallet-rejected", e); }
   }
   // 扫码 / 手机登录留下的 WalletConnect 会话: 请求经中继推到手机钱包 (和登录签名同一条通道)。
   // 本页只 init 一个实例并复用: 每次点击都新建实例会和上一个实例共用存储、互相干扰, 应答全部丢失 (实测)。
@@ -220,17 +220,35 @@ async function signTypedData(address, typed, onStatus) {
   try { return await WCSUB.withTimeout(r1, firstMs + 1000, "wallet-timeout"); }
   catch (e) {
     const m = String(e && e.message);
-    if (m !== "wallet-timeout") throw new Error("wallet-rejected");     // 钱包明确拒绝
-    if (mobile) throw new Error("wallet-timeout");
+    if (m === "wallet-timeout") {                     // 第一轮 16 秒无应答: 这条登录会话多半在钱包端已经不存在 → 丢弃旧会话、重新扫码 (在同一个实例上)
+      if (mobile) throw new Error("wallet-timeout");
+      if (onStatus) onStatus("No response from your wallet — the login session is probably stale. Scan the QR code with MetaMask on your phone to re-link; the approval signature follows right after.");
+    } else {                                          // 钱包 / SDK 明确拒绝
+      if (!/request\(\) (method|chainId)/i.test(errDetail(e)) || mobile) throw wcErr("wallet-rejected", e);   // 用户拒绝或其它原因: 把真实原因报出来
+      // 这条会话没有授权这类请求 (钱包批准连接时没带上) → 重新扫码配对后再发一次
+      if (onStatus) onStatus("This wallet session does not cover this kind of signature — scan the QR code with MetaMask on your phone to re-link; the approval signature follows right after.");
+    }
   }
-  // 第一轮 16 秒无应答: 这条登录会话多半在钱包端已经不存在 → 丢弃旧会话、重新扫码 (在同一个实例上)
-  if (onStatus) onStatus("No response from your wallet — the login session is probably stale. Scan the QR code with MetaMask on your phone to re-link; the approval signature follows right after.");
   await reLinkWallet(p);
   if (!(await WCSUB.ensureSubscribed(p))) throw new Error("wallet-not-ready");
   if (onStatus) onStatus("Wallet re-linked — approve the signature on your phone.");
   try { return await WCSUB.withTimeout(WCSUB.requestWithRetry(p, ARGS, { timeoutMs: WC_SIGN_TIMEOUT_MS }), WC_SIGN_TIMEOUT_MS + 1000, "wallet-timeout"); }
-  catch (e) { throw new Error(String(e && e.message) === "wallet-timeout" ? "wallet-timeout" : "wallet-rejected"); }
+  catch (e) { throw (String(e && e.message) === "wallet-timeout") ? new Error("wallet-timeout") : wcErr("wallet-rejected", e); }
 }
+// 把钱包 / SDK 回的错误压成一行可读文本, 附在卡片报错后 (远程排查全靠它: "拒绝"有几十种原因)
+function errDetail(e) {
+  try {
+    if (!e) return "";
+    const parts = [];
+    if (e.code !== undefined) parts.push("code=" + e.code);
+    if (e.message) parts.push(String(e.message).slice(0, 220));
+    if (e.context && typeof e.context === "object") parts.push(JSON.stringify(e.context).slice(0, 200));
+    if (e.data && typeof e.data === "object") parts.push(JSON.stringify(e.data).slice(0, 200));
+    if (!parts.length) parts.push(String(e).slice(0, 220));
+    return parts.join(" | ");
+  } catch (x) { return String(e).slice(0, 200); }
+}
+function wcErr(tag, e) { const err = new Error(tag); err.detail = e ? errDetail(e) : ""; return err; }
 // 丢弃全部旧会话, 在同一个 provider 实例上重新配对并显示二维码 (手机 MetaMask: 菜单 → Scan QR code → 批准连接)
 async function reLinkWallet(p) {
   for (const s of (p.client && p.client.session && p.client.session.getAll ? p.client.session.getAll() : [])) {
@@ -266,7 +284,9 @@ function wcDiag() {
   try {
     const p = wcProvider; if (!p || !p.client) return "[diag: no wallet link on this page]";
     const r = p.client.core.relayer, sub = r.subscriber, t = p.session && p.session.topic;
-    return "[diag relay=" + (r.connected ? 1 : 0) + " session=" + (t ? 1 : 0) + " subscribed=" + (t && (sub.topics || []).includes(t) ? 1 : 0) + " topic=" + (t ? t.slice(0, 8) : "-") + "]";
+    const ns = p.session && p.session.namespaces && p.session.namespaces.eip155, ms = (ns && ns.methods) || [];
+    return "[diag relay=" + (r.connected ? 1 : 0) + " session=" + (t ? 1 : 0) + " subscribed=" + (t && (sub.topics || []).includes(t) ? 1 : 0) + " topic=" + (t ? t.slice(0, 8) : "-")
+      + " methods=" + ms.length + " typed=" + (ms.includes("eth_signTypedData_v4") ? 1 : 0) + " chains=" + ((ns && ns.chains) || []).map((c) => String(c).split(":").pop()).join("/") + " accounts=" + ((ns && ns.accounts) || []).length + "]";
   } catch (e) { return "[diag error]"; }
 }
 const isMobileLike = () => /Android|iPhone|iPad|iPod|Mobile/.test(navigator.userAgent) || (navigator.maxTouchPoints || 0) > 1;
@@ -281,7 +301,7 @@ function walletErrorText(e) {
   if (m === "wallet-not-ready") return "The wallet channel could not be set up (wallet relay not reachable yet). Check the network / proxy, wait a few seconds, then press Approve again.";
   if (m === "wallet-timeout") return "No response from your wallet. Open MetaMask on the phone you signed in with (keep it on screen), wait a few seconds, then press Approve again.";
   if (m === "wc-not-ready") return "Could not reach the wallet relay — check the network / proxy and press Approve again.";
-  if (m === "wallet-rejected") return "Rejected in the wallet.";
+  if (m === "wallet-rejected") return "Rejected in the wallet" + (e && e.detail ? " — " + String(e.detail).replace(/[.\s]+$/, "") : "") + ".";
   if (m === "wrong-account") return "The MetaMask browser extension is on a different account — switch the extension to the account you signed in with (" + short(memberSession() && memberSession().address) + "), then press Approve again.";
   return friendly(e);
 }

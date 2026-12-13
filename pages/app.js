@@ -171,6 +171,10 @@ async function loginWithWalletConnect() {
 }
 // ---- 电脑: 同一个 wc: URI 画成二维码, 手机 MetaMask 扫码批准 + 签名; 页面不跳转, 没有"跳回"问题 ----
 async function showQr(uri) {
+  // 先等网页连上钱包中继再出二维码: 否则用户扫得太快时, 钱包发来的连接请求在网页订阅之前到达而丢失 (表现为一直 "Scan the QR code…")
+  const p = wcProvider;
+  for (let i = 0; i < 80 && p && p.client && p.client.core && !p.client.core.relayer.connected; i++) { if (i === 0) setLoginStatus("Connecting to wallet relay…"); await new Promise((r) => setTimeout(r, 100)); }
+  setLoginStatus("Scan the QR code with MetaMask on your phone…");
   let ov = document.getElementById("wc-qr");
   if (!ov) {
     ov = document.createElement("div"); ov.id = "wc-qr";

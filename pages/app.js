@@ -270,6 +270,8 @@ async function login(ethereumProvider) {
     if (!data.ok) return loginFailed("Signature was not accepted — tap the button to try again.");
 
     saveAuthSession(data.token, address);
+    // 记下登录用的通道: 会员页授权 API 钱包时必须走同一条 (两条通道背后可能是不同的钱包 / 账户 — 例: 电脑装了插件, 但用户是手机扫码登录的)
+    try { localStorage.setItem("loginChannel", ethereumProvider === getInjectedProvider() ? "injected" : "wc"); } catch (e) {}
     // 分流 (按角色): owner / 会员 (NEU 月费有效) → 个人交易页; 非会员 → 广告页 (含开通入口)
     const role = data.role || (data.member ? "member" : "guest");
     localStorage.setItem("dashboardRole", role);

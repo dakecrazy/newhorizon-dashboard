@@ -179,10 +179,15 @@ const sameAddr = (a, b) => String(a).toLowerCase() === String(b).toLowerCase();
 // 签名通道: ① 电脑装了 MetaMask 插件 → 插件弹窗 (必要时先弹"连接"确认) ② 否则走登录时的 WalletConnect 会话 → 请求推到手机钱包
 async function signTypedData(address, typed, onStatus) {
   const json = JSON.stringify(typed);
-  const inj = window.ethereum;
-  if (inj && inj.request) {
-    let accs = [];
-    try { accs = (await inj.request({ method: "eth_accounts" })) || []; } catch (e) { accs = []; }
+  const inj = window.ethereum && window.ethereum.request ? window.ethereum : null;
+  // 用哪条通道签名 = 登录用的是哪条通道。两条通道背后可能是不同的钱包 / 账户 (例: 电脑装了 MetaMask 插件, 但用户是点「Scan with phone instead」
+  // 用手机扫码登录的 → 插件里根本没有登录地址, 却优先用插件 → 误报「账户不对」)
+  const ch = localStorage.getItem("loginChannel");
+  let viaInj = ch === "injected" || (!ch && !!inj);       // 旧登录没记通道: 先看插件里有没有登录地址, 没有就不碰插件
+  let accs = [];
+  if (viaInj && inj) { try { accs = (await inj.request({ method: "eth_accounts" })) || []; } catch (e) { accs = []; } }
+  if (viaInj && inj && !accs.some((a) => sameAddr(a, address)) && !ch) viaInj = false;
+  if (viaInj && inj) {
     if (!accs.some((a) => sameAddr(a, address))) {                  // 插件里有这个账户, 但本站还没连过 → 让插件弹"连接"确认
       if (onStatus) onStatus("Connecting to the MetaMask extension…");
       try { accs = (await inj.request({ method: "eth_requestAccounts" })) || []; }
@@ -277,7 +282,7 @@ function walletErrorText(e) {
   if (m === "wallet-timeout") return "No response from your wallet. Open MetaMask on the phone you signed in with (keep it on screen), wait a few seconds, then press Approve again.";
   if (m === "wc-not-ready") return "Could not reach the wallet relay — check the network / proxy and press Approve again.";
   if (m === "wallet-rejected") return "Rejected in the wallet.";
-  if (m === "wrong-account") return "MetaMask is on a different account — switch it to the account you signed in with (" + short(memberSession() && memberSession().address) + ").";
+  if (m === "wrong-account") return "The MetaMask browser extension is on a different account — switch the extension to the account you signed in with (" + short(memberSession() && memberSession().address) + "), then press Approve again.";
   return friendly(e);
 }
 function renderLive(b) {

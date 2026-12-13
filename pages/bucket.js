@@ -348,6 +348,7 @@ function renderLive(b) {
   card.hidden = !L.allowed;                       // 未进白名单的访客完全看不到这张卡 (对会员开放 live 之前不做任何公开表述)
   if (!L.allowed) return;
   $("live-state").innerHTML = !L.agent_address ? '<span class="livedot off"></span>No API wallet yet'
+    : L.approved == null ? '<span class="livedot paused"></span>API wallet ' + short(L.agent_address) + ' — checking approval with Hyperliquid…'
     : !L.approved ? '<span class="livedot paused"></span>API wallet ' + short(L.agent_address) + ' created — not approved yet'
     : '<span class="livedot"></span>API wallet approved · account equity ' + (L.account_equity == null ? "—" : fmt$(L.account_equity, 0)) + (L.account_available != null && L.account_equity != null && Math.abs(L.account_available - L.account_equity) >= 0.5 ? " · available " + fmt$(L.account_available, 0) : "")
       + (L.account_equity != null && L.account_equity < (L.min_nav || 1000) ? ' <span class="neg">(below the ' + fmt$(L.min_nav, 0) + ' minimum)</span>' : "")
@@ -357,11 +358,12 @@ function renderLive(b) {
     " · BTC only · 1× isolated · notional ≤ 1.05× equity per order · ≤ 2 orders per hour" +
     (runningLive ? " · <b>RUNNING WITH REAL MONEY</b>" : "") + (L.error && L.agent_address && !/^role=missing/.test(String(L.error)) ? " · " + L.error : "") + (L.risk_warn ? "<br><b class=\"neg\">⚠ " + L.risk_warn + "</b>" : "");
   $("live-create").hidden = !L.allowed || !!L.agent_address;
-  $("live-approve").hidden = !L.allowed || !L.agent_address || !!L.approved;
+  $("live-approve").hidden = !L.allowed || !L.agent_address || L.approved !== false;
   // 三步各露一个按钮: 没有 agent → Create; 有 agent 未授权 → Approve; 已授权 → Start live engine (权益不足时禁用并说明)
-  $("live-start").hidden = !L.allowed || runningLive || !L.approved;
+  // approved == null (交易所接口没应答, 没查到 ≠ 未授权): 不露 Approve (授权记录一直在, 不诱导重复签名), 状态行显示「正在核对」
+  $("live-start").hidden = !L.allowed || runningLive || L.approved !== true;
   $("live-start").disabled = !!L.allowed && !L.live_open;
-  $("live-start").textContent = L.agent_address && !L.approved ? "Approve first" : (L.account_equity != null && L.account_equity < (L.min_nav || 1000) ? "Below " + fmt$(L.min_nav, 0) + " minimum" : "Start live engine");
+  $("live-start").textContent = L.agent_address && L.approved == null ? "Verifying approval…" : L.agent_address && !L.approved ? "Approve first" : (L.account_equity != null && L.account_equity < (L.min_nav || 1000) ? "Below " + fmt$(L.min_nav, 0) + " minimum" : "Start live engine");
 }
 // Live 卡片里的操作反馈: 必须写在卡片内 (按钮就在眼前), 不能只写在页面上方的全局提示行 —— 用户滚到卡片处点按钮时那一行在视野之外
 function liveMsg(text, kind) {

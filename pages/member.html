@@ -71,6 +71,18 @@ th:first-child, td:first-child { text-align:left; padding-left:0; } th:last-chil
 .sig-v { font-size:12px; color:var(--dim); font-variant-numeric:tabular-nums; text-align:right; }
 .sig-v.pos { color:var(--green); }
 .sig-meta { font-size:12px; color:var(--dim2); margin-top:4px; line-height:1.5; }
+/* live */
+.livetag { color:var(--red); font-weight:600; }
+.badge { display:inline-block; font-size:10.5px; font-weight:700; letter-spacing:.4px; padding:2px 7px; border-radius:6px; background:rgba(245,181,68,.16); color:var(--gold); }
+.live-state { font-size:16px; font-weight:600; margin:2px 0 6px; }
+.live-detail { font-size:12.5px; color:var(--dim); line-height:1.6; }
+.live-row { display:flex; gap:10px; flex-wrap:wrap; align-items:center; margin-top:14px; }
+.live-row .btn { padding:10px 16px; font-size:13.5px; }
+.btn.danger { background:var(--red); border-color:var(--red); color:#140505; }
+.live-row .btn.danger { background:var(--red); border-color:var(--red); color:#140505; }
+#bucket-msg { min-height:20px; font-size:13px; color:var(--dim); line-height:1.55; }
+.live-note { font-size:11.5px; color:var(--dim2); line-height:1.6; margin-top:12px; }
+.mono-agent { font-family: ui-monospace, Menlo, monospace; font-size:12.5px; }
 @media (max-width: 900px) { .grid2 { grid-template-columns: 1fr; } .strip { grid-template-columns: 1fr 1fr; } .cell.actions { grid-column: 1 / -1; justify-content:stretch; } .cell.actions .btn { flex:1; } }
 @media (max-width: 720px) {
   .wrap { padding: 0 14px 40px; } header { padding: 14px 0; } .logo { font-size: 22px; } .user { gap: 10px; font-size: 12px; } .user button { padding: 7px 10px; font-size: 12px; }
@@ -94,7 +106,7 @@ th:first-child, td:first-child { text-align:left; padding-left:0; } th:last-chil
   <div class="cell"><div class="k">NAV</div><div class="v" id="nav">—</div><div class="k2" id="nav-sub">—</div></div>
   <div class="cell"><div class="k">Unrealized PnL</div><div class="v" id="upnl">—</div><div class="k2" id="upnl-sub">—</div></div>
   <div class="cell"><div class="k">Available</div><div class="v" id="avail">—</div><div class="k2" id="avail-sub">—</div></div>
-  <div class="cell actions"><button class="btn" id="toggle" data-act="start" disabled>Start engine</button></div>
+  <div class="cell actions"><button class="btn" id="toggle" data-act="start" disabled>Start engine</button><button class="btn ghost" id="stop" hidden>Stop bucket</button></div>
 </div>
 <div id="bucket-msg" style="margin:8px 2px 0"></div>
 
@@ -135,7 +147,19 @@ th:first-child, td:first-child { text-align:left; padding-left:0; } th:last-chil
   <div id="status"></div>
 </div>
 
-<div class="foot" id="foot-gengfu">Trading perpetual futures involves substantial risk of loss; a 1× long or short can lose more than the unrealized figure shown during fast moves. Gengfu is a BTC-only hourly timing model (two LightGBM heads on 4-hour features). Its own backtest (2019-01 → 2026-09, net of 6 bp per side and funding, fills at the signal-bar close): +51.6%/yr over the full sample and +31.9%/yr strict out-of-sample 2021→, Sharpe 1.01, max drawdown −41.8% — but the full-sample multiple is the best of 10 seeds (median ×26 vs ×54), 2025 and 2026-to-September were negative on average across seeds (−4.7% and −6.8%), the gain did not replicate across 14 coins (7/14), and fills at the signal close are optimistic. The live bucket fixes notional at entry, which compounds about 1.7–3.4 pp/yr slower than the backtest's continuous 1×. Backtests are not forecasts. Membership fees are non-refundable once the month is credited. The engine trades only your own Hyperliquid account through a trade-only API wallet and can never withdraw.</div>
+<div class="card" id="live-card">
+  <h2>Live trading · real money</h2>
+  <div class="live-state" id="live-state">—</div>
+  <div class="live-detail" id="live-detail"></div>
+  <div class="live-row">
+    <button class="btn ghost" id="live-create" hidden>Create API wallet</button>
+    <button class="btn" id="live-approve" hidden>Approve in your wallet</button>
+    <button class="btn danger" id="live-start" hidden>Start live engine</button>
+  </div>
+  <div class="live-note">The engine trades through a trade-only API wallet that you approve from your own wallet. It can open and close positions on your Hyperliquid account; it can <b>never withdraw or transfer</b>. You can revoke it at any time in Hyperliquid → Settings → API. The engine is restricted to BTC, 1× isolated margin, at most 1.05× of your equity per order and 2 orders per hour, and every order attempt is written to an audit log. Real-money trading can lose value; the model's own backtest lost money in 2025 and 2026.</div>
+</div>
+
+<div class="foot" id="foot-gengfu">Trading perpetual futures involves substantial risk of loss; a 1× long or short can lose more than the unrealized figure shown during fast moves. Gengfu is a BTC-only hourly timing model (two LightGBM heads on 4-hour features). Its own backtest (2019-01 → 2026-09, net of 6 bp per side and funding, fills at the signal-bar close): +51.6%/yr over the full sample and +31.9%/yr strict out-of-sample 2021→, Sharpe 1.01, max drawdown −41.8% — but the full-sample multiple is the best of 10 seeds (median ×26 vs ×54), 2025 and 2026-to-September were negative on average across seeds (−4.3% and −6.4%; only 3 and 2 of 10 seeds were positive), the gain did not replicate across 14 coins (7/14), and fills at the signal close are optimistic. The live bucket fixes notional at entry, which compounds about 1.7–3.4 pp/yr slower than the backtest's continuous 1×. Backtests are not forecasts. Membership fees are non-refundable once the month is credited. The engine trades only your own Hyperliquid account through a trade-only API wallet and can never withdraw.</div>
 <div class="foot" id="foot-ladder" hidden>Trading perpetual futures with leverage involves substantial risk of loss. Backtests are not forecasts: 14-asset universe selected on 2026 liquidity (look-ahead) — CAGR 21.3% / Sharpe 0.61 / max DD −22.6%; PIT universe ≈ 8% CAGR; 2025+ out-of-sample negative. Membership fees are non-refundable once the month is credited. The engine trades only your own Hyperliquid account through a trade-only API wallet and can never withdraw.</div>
 </div>
 <script src="https://cdn.jsdelivr.net/npm/chart.js"></script>

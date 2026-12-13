@@ -50,9 +50,16 @@ function handleOptions() {
   return new Response(null, { status: 204, headers: CORS_HEADERS });
 }
 
+// 请求体校验: 坏 JSON / 缺字段 / 地址格式不对 → 400 (原本会抛异常变 500, 白白消耗 Worker 额度)
+const isAddress = (a) => typeof a === "string" && /^0x[0-9a-fA-F]{40}$/.test(a);
+async function readJson(req) {
+  try { return await req.json(); } catch { return null; }
+}
+
 async function challenge(req, env) {
-  const { address } = await req.json();
-  if (!address) {
+  const body = await readJson(req);
+  const address = body?.address;
+  if (!isAddress(address)) {
     return jsonResponse({ ok: false }, { status: 400 });
   }
 
@@ -65,7 +72,11 @@ async function challenge(req, env) {
   return jsonResponse({ ok: true, message });
 }
 async function verify(req, env) {
-  const { address, signature, message } = await req.json();
+  const b = await readJson(req);
+  const { address, signature, message } = b || {};
+  if (!isAddress(address) || typeof signature !== "string" || typeof message !== "string") {
+    return jsonResponse({ ok: false }, { status: 400 });
+  }
 
   const nonceKey = `nonce:${address.toLowerCase()}`;
   const nonce = await env.NEWHORIZON_WORKER.get(nonceKey);
@@ -167,17 +178,29 @@ async function getMembership(env, address) {
 async function authedAddress(req, env) {
   const token = req.headers.get("Authorization")?.replace("Bearer ", "");
   const { verifyKey, alg } = jwtKey(env);
-  if (!token || !(await jwt.verify(token, verifyKey, alg))) return null;
+  // 格式损坏的 token 会让 jwt.verify 抛异常 (原本 → 500); 一律当作未登录 → 401
+  let ok = false;
+  try { ok = !!token && !!(await jwt.verify(token, verifyKey, alg)); } catch { ok = false; }
+  if (!ok) return null;
   const decoded = jwt.decode(token); // 本库 decode() 返回 { header, payload }
   const sub = decoded?.payload?.sub;
   return sub ? String(sub).toLowerCase() : null;
 }
 
 async function membership(req, env) {
-  const sub = await authedAddress(req, env);
-  if (!sub) return jsonResponse({ ok: false, error: "unauthorized" }, { status: 401 });
   let body = {};
   try { body = await req.json(); } catch {}
+  const url = new URL(req.url);
+  const sub = await authedAddress(req, env);
+  if (!sub) {
+    // 服务端复检 (Mac 引擎的「会员到期 → 自动暂停」): 没有 JWT 时只允许按地址做只读查询
+    // (GET /membership?address=0x… 或 POST {address})。会员是否有效本就是链上可查的公开事实, 不需要会员在线。
+    const address = String(body.address || url.searchParams.get("address") || "").toLowerCase();
+    if (!/^0x[0-9a-f]{40}$/.test(address)) return jsonResponse({ ok: false, error: "unauthorized" }, { status: 401 });
+    const m = await getMembership(env, address);
+    const role = roleFor(env, address, m.member);
+    return jsonResponse({ ok: true, role, member: role === "owner" || m.member, until: m.until });
+  }
   const address = String(body.address || "").toLowerCase();
   if (!address || address !== sub) return jsonResponse({ ok: false, error: "address mismatch" }, { status: 403 });
 

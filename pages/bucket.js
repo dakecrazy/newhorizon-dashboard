@@ -32,11 +32,11 @@ async function api(path, body) {
 }
 
 function renderStrip(b) {
-  const running = !!b.running, paused = !!b.paused, gf = isGengfu(b);
-  $("eng-state").innerHTML = running ? (paused ? '<span class="livedot paused"></span>Paused' : '<span class="livedot"></span>Running') : '<span class="livedot off"></span>Not running';
+  const running = !!b.running, paused = !!b.paused, gf = isGengfu(b), memPaused = paused && b.paused_reason === "membership";
+  $("eng-state").innerHTML = running ? (paused ? '<span class="livedot paused"></span>' + (memPaused ? 'Paused — membership expired' : 'Paused') : '<span class="livedot"></span>' + (b.mode === "live" ? "Running live" : "Running")) : '<span class="livedot off"></span>Not running';
   $("eng-state").className = "v sm " + (running ? (paused ? "off" : "on") : "off");
-  const strat = gf ? "Gengfu · hourly" : "Policy Lab ladder · 4h";
-  $("eng-sub").textContent = running ? `next decision in ${until(b.next_bar_ms)} · ${strat} · ${b.mode}` : (b.provisioned ? "provisioned · " + strat + " · " + (b.mode || "paper") : "not started yet · " + strat);
+  const strat = gf ? (b.mode === "live" ? '<b class="livetag">LIVE · real money</b>' : "Gengfu · hourly") : "Policy Lab ladder · 4h";
+  $("eng-sub").innerHTML = running ? `next decision in ${until(b.next_bar_ms)} · ${strat} · ${b.mode}` : (b.provisioned ? "provisioned · " + strat + " · " + (b.mode || "paper") : "not started yet · " + strat);
   $("nav").textContent = fmt$(b.nav); $("nav-sub").textContent = b.provisioned ? "bucket equity (" + ((b.account || {}).currency || "USD") + ")" : "—";
   $("upnl").textContent = sgn(b.upnl); $("upnl").className = "v " + cls(b.upnl);
   if (gf) {
@@ -47,9 +47,14 @@ function renderStrip(b) {
   const btn = $("toggle");
   btn.disabled = busy;
   if (!b.provisioned || !running) { btn.textContent = "Start engine"; btn.className = "btn"; btn.dataset.act = "start"; }
-  else if (paused) { btn.textContent = "Resume (open new positions)"; btn.className = "btn"; btn.dataset.act = "unpause"; }
+  else if (paused) { btn.textContent = memPaused ? "Resume (after renewing membership)" : "Resume (open new positions)"; btn.className = "btn"; btn.dataset.act = "unpause"; }
   else { btn.textContent = "Pause engine"; btn.className = "btn ghost"; btn.dataset.act = "pause"; }
+  const sb = $("stop");                                          // 停桶 = 先平仓再停机 (live 需输入 STOP)
+  sb.hidden = !b.provisioned; sb.disabled = busy;
+  sb.textContent = b.mode === "live" ? "Stop & close position" : "Stop bucket"; sb.className = b.mode === "live" ? "btn danger" : "btn ghost";
 }
+let note = "", noteUntil = 0;                                    // 操作后的提示要顶住 3 秒一次的轮询, 否则立刻被刷掉
+function setNote(text, secs = 30) { note = text || ""; noteUntil = note ? Date.now() + secs * 1000 : 0; $("bucket-msg").textContent = note; }
 
 const P_MAX = 0.6;   // 概率条刻度 0–0.6 (两个头的机会率 rarely 超过 0.6)
 function meter(name, p, thr, on) {
@@ -76,7 +81,18 @@ function friendly(e) {
   if (/NAV .*< 最小/.test(m)) return "Bucket equity is below the $1,000 minimum.";
   if (/非会员|无权开桶/.test(m)) return "Membership required to start a bucket.";
   if (/会员复检/.test(m)) return "Membership check is unavailable right now — try again in a minute.";
-  if (/已在跑 strategy/.test(m)) return "This bucket already runs another strategy — stop it before switching.";
+  if (/已在跑 strategy|换策略/.test(m)) return "This bucket already runs another strategy — stop it before switching.";
+  if (/会员已到期/.test(m)) return "Membership expired — extend it (10 NEU / 30 days, see the membership card above), then press Resume.";
+  if (/桶未开通/.test(m)) return "There is no bucket to stop.";
+  if (/平仓失败|未能平仓|close failed/i.test(m)) return "The position could NOT be closed — the engine is still running and still managing it. Try again, or pause instead.";
+  if (/live 开桶失败/.test(m)) return "Could not start the live bucket: " + m.slice(0, 120);
+  if (/已有 .*桶在跑|停桶|mode 不可热切/.test(m)) return "A bucket of the other mode is already running for this address — stop it first (paper and live cannot run at the same time).";
+  if (/未对该地址开放/.test(m)) return "Live trading is not open for your account yet.";
+  if (/还没有 agent key|先 POST \/api\/bucket\/agent/.test(m)) return "Create the API wallet first.";
+  if (/agent 未授权/.test(m)) return "The API wallet is not approved yet — approve it in your wallet first.";
+  if (/没有待签名|已过期/.test(m)) return "That approval request expired — press Approve again.";
+  if (/confirm=/.test(m)) return "Confirmation word missing — type LIVE.";
+  if (/agent 私钥解密失败/.test(m)) return "The API wallet key could not be read — create it again.";
   if (/Strategy|strategy ∈/i.test(m)) return "Unknown strategy.";
   return m;
 }
@@ -146,29 +162,99 @@ function renderChart(eq) {
       scales: { x: { ticks: { color: "rgba(255,255,255,.35)", maxTicksLimit: 6, maxRotation: 0, autoSkip: true }, grid: { color: "rgba(255,255,255,.06)" } }, y: { ticks: { color: "rgba(255,255,255,.35)", callback: v => "$" + (v >= 1000 ? (v / 1000).toFixed(v % 1000 ? 1 : 0) + "k" : v) }, grid: { color: "rgba(255,255,255,.06)" } } } } });
 }
 
+// ---- Live: 授权 trade-only API wallet (agent) + 开 live 桶 ----
+const WC_PROJECT_ID = "5f82a195ab3705e2d48293bf139ace76";
+const short = (a) => (a ? a.slice(0, 6) + "…" + a.slice(-4) : "—");
+async function signTypedData(address, typed) {
+  const json = JSON.stringify(typed);
+  const inj = window.ethereum;
+  if (inj && inj.request) {                       // 桌面插件: 当前连接的账户就是登录地址 → 直接签
+    try {
+      const accs = (await inj.request({ method: "eth_accounts" })) || [];
+      if (accs.some((a) => String(a).toLowerCase() === String(address).toLowerCase())) return await inj.request({ method: "eth_signTypedData_v4", params: [accs.find((a) => String(a).toLowerCase() === String(address).toLowerCase()), json] });
+    } catch (e) { if (/denied|reject/i.test(String(e && e.message || e))) throw e; }
+  }
+  // 扫码 / 手机登录留下的 WalletConnect 会话: 请求经中继推到手机钱包 (和登录签名同一条通道)
+  const { default: UniversalProvider } = await import("./wc.js");
+  const p = await UniversalProvider.init({ projectId: WC_PROJECT_ID, chains: [1], metadata: { name: "newhorizon", description: "newhorizon membership", url: "https://newhorizon.hk", icons: [] } });
+  if (!p.session) throw new Error("no-wallet-session");
+  return await p.request({ method: "eth_signTypedData_v4", params: [address, json] });
+}
+function renderLive(b) {
+  const card = $("live-card"); if (!card) return;
+  const L = b.live || {}, runningLive = !!b.running && b.mode === "live";
+  card.hidden = !L.allowed;                       // 未进白名单的访客完全看不到这张卡 (对会员开放 live 之前不做任何公开表述)
+  if (!L.allowed) return;
+  $("live-state").innerHTML = !L.agent_address ? '<span class="livedot off"></span>No API wallet yet'
+    : !L.approved ? '<span class="livedot paused"></span>API wallet ' + short(L.agent_address) + ' created — not approved yet'
+    : '<span class="livedot"></span>API wallet approved · account equity ' + (L.account_equity == null ? "—" : fmt$(L.account_equity, 0)) + (L.account_equity != null && L.account_equity < (L.min_nav || 1000) ? ' <span class="neg">(below the ' + fmt$(L.min_nav, 0) + ' minimum)</span>' : "");
+  $("live-detail").innerHTML = (L.testnet ? '<b class="badge">TESTNET</b> · ' : "") + 'model ' + (L.model_sha || "—") + ((L.model_train_end || (b.engine || {}).model_train_end) ? " (trained to " + String(L.model_train_end || (b.engine || {}).model_train_end).slice(0, 10) + ")" : "") +
+    " · BTC only · 1× isolated · notional ≤ 1.05× equity per order · ≤ 2 orders per hour" +
+    (runningLive ? " · <b>RUNNING WITH REAL MONEY</b>" : "") + (L.error && L.agent_address ? " · " + L.error : "") + (L.risk_warn ? "<br><b class=\"neg\">⚠ " + L.risk_warn + "</b>" : "");
+  $("live-create").hidden = !L.allowed || !!L.agent_address;
+  $("live-approve").hidden = !L.allowed || !L.agent_address || !!L.approved;
+  // 三步各露一个按钮: 没有 agent → Create; 有 agent 未授权 → Approve; 已授权 → Start live engine (权益不足时禁用并说明)
+  $("live-start").hidden = !L.allowed || runningLive || !L.approved;
+  $("live-start").disabled = !!L.allowed && !L.live_open;
+  $("live-start").textContent = L.agent_address && !L.approved ? "Approve first" : (L.account_equity != null && L.account_equity < (L.min_nav || 1000) ? "Below " + fmt$(L.min_nav, 0) + " minimum" : "Start live engine");
+}
+async function liveAction(fn) {
+  busy = true;
+  try { const n = await fn(); await refresh(); setNote(typeof n === "string" ? n : "", 30); }
+  catch (e) { setNote(/no-wallet-session/.test(String(e && e.message || e)) ? "No wallet session for signing — sign in again with the wallet you want to link, then come back." : friendly(e), 40); }
+  finally { busy = false; }
+}
+$("live-create").onclick = () => liveAction(() => api("/api/bucket/agent", {}));
+$("live-approve").onclick = () => liveAction(async () => {
+  const s = memberSession(); if (!s) return;
+  setNote("Approve the API wallet in your wallet…", 120);
+  const r = await api("/api/bucket/agent", {});                       // 幂等: 返回待签名的 typed_data
+  const sig = await signTypedData(s.address, r.approve_typed_data);
+  const a = await api("/api/bucket/agent/approve", { signature: sig });
+  if (!a.ok) return "Approval not confirmed: " + ((a.raw && a.raw.response) || a.error || "unknown");   // 未入金时 HL 会在这里拒绝
+  return "API wallet approved.";
+});
+$("live-start").onclick = () => liveAction(async () => {
+  const typed = prompt("This starts the engine with REAL money from your Hyperliquid account.\n\nGengfu · BTC only · 1× isolated · trade-only API wallet (it can never withdraw).\n\nType LIVE to confirm:");
+  if (typed !== "LIVE") return;
+  await api("/api/bucket/start", { mode: "live", confirm: "LIVE" });
+});
+
 async function refresh() {
   try {
     bucket = await api("/api/bucket");
-    $("bucket-msg").textContent = bucket.error ? "engine: " + bucket.error : "";
+    if (Date.now() > noteUntil) { note = ""; $("bucket-msg").textContent = bucket.error ? "engine: " + bucket.error : ""; }
     const gf = isGengfu(bucket);
     $("foot-ladder").hidden = gf; $("foot-gengfu").hidden = !gf;
-    renderStrip(bucket); renderSignal(bucket); renderPositions(bucket); renderStats(bucket); renderTrades(bucket);
+    renderStrip(bucket); renderSignal(bucket); renderPositions(bucket); renderStats(bucket); renderTrades(bucket); renderLive(bucket);
   } catch (e) { if (String(e.message) !== "401") $("bucket-msg").textContent = "Engine server unreachable: " + e.message; }
 }
 
 $("toggle").onclick = async () => {
   if (!bucket || busy) return;
   const act = $("toggle").dataset.act, gf = isGengfu(bucket);
-  if (act === "start" && !confirm(gf
-    ? "Start the engine for your bucket?\n\nMode: " + (bucket.mode || "paper") + " · Gengfu — BTC, hourly timing model, 1× notional (long / short / flat)\nIt trades only your own account through a trade-only API wallet; it can never withdraw."
-    : "Start the fixed engine for your bucket?\n\nMode: " + (bucket.mode || "paper") + " · Policy Lab ladder · BTC · ETH\nIt trades only your own account through a trade-only API wallet; it can never withdraw.")) return;
+  if (act === "start" && bucket.mode === "live") { setNote("This is a live bucket — use “Start live engine” in the Live trading card.", 60); return; }   // 真钱只走 Live 卡片那一条路 (要输入 LIVE)
+  if (act === "start" && !confirm("Start the engine for your bucket?\n\nPaper — simulated fills at live market prices, no real money.\n" + (gf ? "Gengfu — BTC, hourly timing model, 1× notional (long / short / flat)" : "Policy Lab ladder · BTC · ETH"))) return;
   if (act === "pause" && !confirm(gf
     ? "Pause = no new positions and no flips. An open position is closed only when the model's exit signal fires."
     : "Pause = no new entries and no adds. Open positions keep their stop-loss and time exit.")) return;
-  busy = true; $("toggle").disabled = true; $("bucket-msg").textContent = act + "…";
-  try { await api("/api/bucket/" + act, act === "start" ? { mode: "paper" } : {}); $("bucket-msg").textContent = ""; await refresh(); }
-  catch (e) { $("bucket-msg").textContent = friendly(e); }
+  busy = true; $("toggle").disabled = true; setNote(act + "…", 60);
+  try { await api("/api/bucket/" + act, act === "start" ? { mode: "paper" } : {}); await refresh(); setNote(""); }
+  catch (e) { setNote(friendly(e), 40); }
   finally { busy = false; $("toggle").disabled = false; }
+};
+$("stop").onclick = async () => {
+  if (!bucket || busy) return;
+  const live = bucket.mode === "live";
+  if (live) { if (prompt("STOP THE LIVE ENGINE\n\nAny open position is closed at market first (a real order on your Hyperliquid account), then the engine stops and this bucket is archived.\n\nType STOP to confirm:") !== "STOP") return; }
+  else if (!confirm("Stop this paper bucket? Any open position is closed at market, the engine stops and the bucket is archived.")) return;
+  busy = true; $("stop").disabled = true; setNote("Stopping…", 60);
+  try {
+    const r = await api("/api/bucket/stop", {}); await refresh();
+    const c = r.closed;
+    setNote("Bucket stopped." + (c ? " Position closed at market (" + (Number(c.side) > 0 || c.side === "long" ? "long" : "short") + " " + fmtN(Number(c.size), 4) + " BTC" + (c.pnl != null ? ", realised " + sgn(c.pnl) : "") + ")." : " No open position.") + (r.warning ? " " + r.warning : ""), 60);
+  } catch (e) { setNote(friendly(e), 60); }
+  finally { busy = false; $("stop").disabled = false; }
 };
 
 function startPolling() { if (pollTimer) return; refresh(); pollTimer = setInterval(() => { if (!document.hidden) refresh(); }, POLL_MS); }

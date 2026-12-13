@@ -349,7 +349,10 @@ function renderLive(b) {
   if (!L.allowed) return;
   $("live-state").innerHTML = !L.agent_address ? '<span class="livedot off"></span>No API wallet yet'
     : !L.approved ? '<span class="livedot paused"></span>API wallet ' + short(L.agent_address) + ' created — not approved yet'
-    : '<span class="livedot"></span>API wallet approved · account equity ' + (L.account_equity == null ? "—" : fmt$(L.account_equity, 0)) + (L.account_equity != null && L.account_equity < (L.min_nav || 1000) ? ' <span class="neg">(below the ' + fmt$(L.min_nav, 0) + ' minimum)</span>' : "");
+    : '<span class="livedot"></span>API wallet approved · account equity ' + (L.account_equity == null ? "—" : fmt$(L.account_equity, 0)) + (L.account_available != null && L.account_equity != null && Math.abs(L.account_available - L.account_equity) >= 0.5 ? " · available " + fmt$(L.account_available, 0) : "")
+      + (L.account_equity != null && L.account_equity < (L.min_nav || 1000) ? ' <span class="neg">(below the ' + fmt$(L.min_nav, 0) + ' minimum)</span>' : "")
+      // 账户模式 (交易所 userAbstraction): 统一账户 = 现货 USDC 直接作永续保证金; 标准账户 = 两个池子, 现货 USDC 不计入权益
+      + ((L.account_mode === "default" || L.account_mode === "disabled") ? " · perps wallet" + ((L.spot_usdc || 0) > 0 ? ' <span class="dim">(+' + fmt$(L.spot_usdc, 0) + " USDC in spot, not counted)</span>" : "") : (L.account_mode ? " · unified account" : ""));
   $("live-detail").innerHTML = (L.testnet ? '<b class="badge">TESTNET</b> · ' : "") + 'model ' + (L.model_sha || "—") + ((L.model_train_end || (b.engine || {}).model_train_end) ? " (trained to " + String(L.model_train_end || (b.engine || {}).model_train_end).slice(0, 10) + ")" : "") +
     " · BTC only · 1× isolated · notional ≤ 1.05× equity per order · ≤ 2 orders per hour" +
     (runningLive ? " · <b>RUNNING WITH REAL MONEY</b>" : "") + (L.error && L.agent_address && !/^role=missing/.test(String(L.error)) ? " · " + L.error : "") + (L.risk_warn ? "<br><b class=\"neg\">⚠ " + L.risk_warn + "</b>" : "");

@@ -167,10 +167,13 @@ const WC_PROJECT_ID = "5f82a195ab3705e2d48293bf139ace76";
 if (typeof WCSUB === "undefined") {   // wcsub.js 万一没加载出来 (网络): 最小兜底, 不能让授权流程因为缺一个工具函数而报 ReferenceError
   window.WCSUB = {
     async ensureSubscribed(p) { try { const t = p.session && p.session.topic, sub = p.client.core.relayer.subscriber; if (t && !(sub.topics || []).includes(t)) await p.client.core.relayer.subscribe(t); return true; } catch (e) { return false; } },
+    ready(p) { return this.ensureSubscribed(p); },
+    requestWithRetry(p, args, o) { return this.withTimeout(p.request(args), (o && o.timeoutMs) || 120000, "wallet-timeout"); },
     withTimeout: (pr, ms, label) => Promise.race([pr, new Promise((_, rej) => setTimeout(() => rej(new Error(label)), ms))]),
   };
 }
 const WC_SIGN_TIMEOUT_MS = 120000;                 // 钱包 2 分钟没应答就明确告诉用户 (而不是一直 "Approve the API wallet…")
+let wcProvider = null;                             // 本页唯一的 WalletConnect 实例 (见 signTypedData)
 const short = (a) => (a ? a.slice(0, 6) + "…" + a.slice(-4) : "—");
 const sameAddr = (a, b) => String(a).toLowerCase() === String(b).toLowerCase();
 // 签名通道: ① 电脑装了 MetaMask 插件 → 插件弹窗 (必要时先弹"连接"确认) ② 否则走登录时的 WalletConnect 会话 → 请求推到手机钱包
@@ -191,17 +194,33 @@ async function signTypedData(address, typed, onStatus) {
     try { return await WCSUB.withTimeout(inj.request({ method: "eth_signTypedData_v4", params: [acc, json] }), WC_SIGN_TIMEOUT_MS, "wallet-timeout"); }
     catch (e) { throw new Error(String(e && e.message) === "wallet-timeout" ? "wallet-timeout" : "wallet-rejected"); }
   }
-  const { default: UniversalProvider } = await import("./wc.js");
-  const p = await UniversalProvider.init({ projectId: WC_PROJECT_ID, chains: [1], metadata: { name: "newhorizon", description: "newhorizon membership", url: "https://newhorizon.hk", icons: [] } });
+  // 扫码 / 手机登录留下的 WalletConnect 会话: 请求经中继推到手机钱包 (和登录签名同一条通道)。
+  // 本页只 init 一个实例并复用: 每次点击都新建实例会和上一个实例共用存储、互相干扰, 应答全部丢失 (实测)。
+  if (!wcProvider) {
+    const { default: UniversalProvider } = await import("./wc.js");
+    wcProvider = await UniversalProvider.init({ projectId: WC_PROJECT_ID, chains: [1], metadata: { name: "newhorizon", description: "newhorizon membership", url: "https://newhorizon.hk", icons: [] } });
+  }
+  const p = wcProvider;
   if (!p.session) throw new Error("no-wallet-session");
-  if (!(await WCSUB.ensureSubscribed(p))) throw new Error("wc-not-ready");   // 恢复出来的会话没有订阅会话话题 → 先补订, 否则应答回不来
-  if (onStatus) onStatus("Signature request sent to your phone — open MetaMask on the phone you signed in with and approve it (WalletConnect does not push a notification).");
-  try { return await WCSUB.withTimeout(p.request({ method: "eth_signTypedData_v4", params: [address, json] }), WC_SIGN_TIMEOUT_MS, "wallet-timeout"); }
+  const mobile = isMobileLike();
+  // 恢复出来的会话没有订阅会话话题 → 先补订; 电脑端再做一次只读往返探测 (中继慢时本地「已订阅」不算数), 否则应答回不来
+  if (!(await WCSUB.ready(p, { probe: !mobile }))) throw new Error(mobile ? "wc-not-ready" : "wallet-not-ready");
+  if (onStatus) onStatus(mobile ? "Opening MetaMask — approve the signature there." : "Signature request sent to your phone — open MetaMask on the phone you signed in with and approve it (WalletConnect does not push a notification).");
+  const req = WCSUB.requestWithRetry(p, { method: "eth_signTypedData_v4", params: [address, json] }, { timeoutMs: WC_SIGN_TIMEOUT_MS });   // 应答丢了 (中继不稳) 每 8 秒自动重发, 钱包端最多再弹一次相同确认
+  if (mobile) setTimeout(openMetaMaskApp, 900);                   // 手机: 请求经中继发出后把 MetaMask 带到前台
+  try { return await WCSUB.withTimeout(req, WC_SIGN_TIMEOUT_MS, "wallet-timeout"); }
   catch (e) { throw new Error(String(e && e.message) === "wallet-timeout" ? "wallet-timeout" : "wallet-rejected"); }
+}
+const isMobileLike = () => /Android|iPhone|iPad|iPod|Mobile/.test(navigator.userAgent) || (navigator.maxTouchPoints || 0) > 1;
+function openMetaMaskApp() {   // 与登录页 app.js 同一做法: 用真实 <a> 点击做跳转
+  const universal = "https://metamask.app.link/";
+  const href = /Android/.test(navigator.userAgent) ? "intent://#Intent;package=io.metamask;scheme=metamask;S.browser_fallback_url=" + encodeURIComponent(universal) + ";end" : universal;
+  const a = document.createElement("a"); a.href = href; a.rel = "noopener"; a.style.display = "none"; document.body.appendChild(a); a.click(); a.remove();
 }
 function walletErrorText(e) {
   const m = String(e && e.message || e);
   if (m === "no-wallet-session") return "No wallet session on this device — sign in again with the MetaMask account you want to link, then press Approve.";
+  if (m === "wallet-not-ready") return "Your phone's wallet is not responding. Open MetaMask on the phone you signed in with (keep it on screen), wait a few seconds, then press Approve again.";
   if (m === "wallet-timeout") return "No response from the wallet after 2 minutes. Open MetaMask on the phone you signed in with (WalletConnect does not push a notification), then press Approve again.";
   if (m === "wc-not-ready") return "Could not reach the wallet relay — check the network / proxy and press Approve again.";
   if (m === "wallet-rejected") return "Rejected in the wallet.";

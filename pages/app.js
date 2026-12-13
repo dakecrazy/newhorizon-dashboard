@@ -5,6 +5,8 @@ const API = window.NH_API || "https://api.newhorizon.hk";
 if (typeof WCSUB === "undefined") {
   window.WCSUB = {
     async ensureSubscribed(p) { try { const t = p.session && p.session.topic, sub = p.client.core.relayer.subscriber; if (t && !(sub.topics || []).includes(t)) await p.client.core.relayer.subscribe(t); return true; } catch (e) { return false; } },
+    ready(p) { return this.ensureSubscribed(p); },
+    requestWithRetry(p, args, o) { return this.withTimeout(p.request(args), (o && o.timeoutMs) || 120000, "wallet-timeout"); },
     withTimeout: (pr, ms, label) => Promise.race([pr, new Promise((_, rej) => setTimeout(() => rej(new Error(label)), ms))]),
   };
 }
@@ -108,7 +110,7 @@ function metaMaskAppLink() {
 // ---- WalletConnect v2 (Reown): 手机无注入钱包时, 拉起 MetaMask App 授权/签名后跳回本页 ----
 const WC_PROJECT_ID = "5f82a195ab3705e2d48293bf139ace76";
 const WC_FLOW_KEY = "nh_wc_flow";
-const WC_NAMESPACES = { eip155: { methods: ["eth_sendTransaction", "eth_signTransaction", "eth_sign", "personal_sign", "eth_signTypedData", "eth_signTypedData_v4", "wallet_switchEthereumChain"], chains: ["eip155:1"], events: ["chainChanged", "accountsChanged"], accounts: [] } };
+const WC_NAMESPACES = { eip155: { methods: ["eth_sendTransaction", "eth_signTransaction", "eth_sign", "personal_sign", "eth_signTypedData", "eth_signTypedData_v4", "wallet_switchEthereumChain", "net_version"], chains: ["eip155:1"], events: ["chainChanged", "accountsChanged"], accounts: [] } };   // net_version: 只读、钱包不弹窗, 用作「通道是否真的通」的往返探测
 let wcProvider = null;
 function openMetaMaskApp() {   // 已有会话/待处理请求: 只需把 App 带到前台
   const universal = "https://metamask.app.link/";
@@ -142,20 +144,24 @@ function loginFailed(msg) {                        // 不用 alert(): 弹窗会�
 }
 async function finishWCSignIn() {
   const p = await getWalletConnectProvider();
-  // SDK 只在发起配对时订阅会话话题; 从 MetaMask 跳回后页面重载, 恢复出来的会话没有订阅 → 签名应答回不来 → 先补订
-  if (!(await WCSUB.ensureSubscribed(p))) throw new Error("relay-not-ready");
+  // SDK 只在发起配对时订阅会话话题; 从 MetaMask 跳回后页面重载, 恢复出来的会话没有订阅 → 签名应答回不来 → 先补订;
+  // 电脑端再做一次真实往返探测 (手机端钱包在后台时不应答, 不探测)
+  if (!(await WCSUB.ready(p, { probe: !isMobileLike() }))) throw new Error("wallet-not-ready");
   await login(p); sessionStorage.removeItem(WC_FLOW_KEY);
 }
-// 旧会话不可信: 钱包端可能早已删除, 而 SDK 的 eth_requestAccounts 只读本地缓存 (不问钱包),
-// "探测存活"永远通过 → personal_sign 发给没人听的会话 → 页面一直 Waiting、二维码不出 (用户实测: 清站点数据才恢复)。
-// 登录一律重新配对: 丢弃本地会话 → connect() 必然触发 display_uri → 出二维码 / 拉起 App。
+// 旧会话不可信: 钱包端可能早已删除, 而 SDK 的 eth_requestAccounts 只读本地缓存 (不问钱包), "探测存活"永远通过。
+// 登录一律重新配对。**必须在同一个 provider 实例上断开旧会话, 不要再 init 出第二个实例**:
+// 两个实例共用同一份存储会互相干扰 — 实测二次扫码登录时, 钱包对每个请求都应答了, 新实例一个都收不到 → 永远 Waiting for MetaMask。
 async function freshWCProvider(p) {
-  if (!p.session) return p;
-  const gone = Promise.resolve(p.disconnect()).catch((e) => console.warn("WC disconnect", e));
-  await Promise.race([gone, new Promise((r) => setTimeout(r, 3000))]);
-  Object.keys(localStorage).filter((k) => k.startsWith("wc@2:")).forEach((k) => localStorage.removeItem(k));
-  wcProvider = null;
-  return getWalletConnectProvider();
+  if (!p) return getWalletConnectProvider();
+  try {
+    const sessions = (p.client && p.client.session && p.client.session.getAll) ? p.client.session.getAll() : [];
+    for (const s of sessions) {
+      try { await WCSUB.withTimeout(Promise.resolve(p.disconnect({ topic: s.topic })), 4000, "disconnect-timeout"); }
+      catch (e) { console.warn("WC disconnect", s.topic && s.topic.slice(0, 8), e); }
+    }
+  } catch (e) { console.warn("WC fresh", e); }
+  return p;
 }
 async function loginWithWalletConnect() {
   const p = await freshWCProvider(await getWalletConnectProvider());
@@ -241,11 +247,14 @@ async function login(ethereumProvider) {
     if (!challenge.ok) return loginFailed("Login challenge was denied — tap the button to try again.");
 
     const message = challenge.message;
-    // 签名前确保已订阅会话话题 (WalletConnect 恢复出来的会话默认没订阅 → 钱包签了, 应答也回不来)
+    // 签名前确认通道真的通 (WalletConnect 恢复出来的会话默认没订阅 → 钱包签了, 应答也回不来; 中继慢时本地「已订阅」也不算数)
     if (ethereumProvider !== getInjectedProvider() && typeof WCSUB !== "undefined") {
-      try { await WCSUB.ensureSubscribed(ethereumProvider); } catch (e) { console.warn("ensureSubscribed", e); }
+      if (!(await WCSUB.ready(ethereumProvider, { probe: !isMobileLike() }))) throw new Error("wallet-not-ready");
     }
-    const signature = await WCSUB.withTimeout(ethereumProvider.request({ method: "personal_sign", params: [message, address] }), SIGN_TIMEOUT_MS, "sign-timeout");
+    const SIGN_ARGS = { method: "personal_sign", params: [message, address] };
+    const signature = (ethereumProvider === getInjectedProvider())
+      ? await WCSUB.withTimeout(ethereumProvider.request(SIGN_ARGS), SIGN_TIMEOUT_MS, "sign-timeout")     // 插件: 不重发 (会弹多个窗口)
+      : await WCSUB.requestWithRetry(ethereumProvider, SIGN_ARGS, { timeoutMs: SIGN_TIMEOUT_MS });        // WalletConnect: 应答丢了就自动重发
 
     const res = await fetch(`${API}/verify`, {
       method: "POST",
@@ -270,7 +279,7 @@ async function login(ethereumProvider) {
     const m = String(error && error.message || error);
     if (m === "sign-timeout") return loginFailed("No response from the wallet after 2.5 minutes. Open MetaMask (on the phone you scanned with) and approve the signature, then tap the button to try again.");
     if (m === "pair-timeout") return loginFailed("The QR code was not scanned in time — tap the button to try again.");
-    if (m === "relay-not-ready") return loginFailed("Could not reach the wallet relay — check the network / proxy and try again.");
+    if (m === "relay-not-ready" || m === "wallet-not-ready") return loginFailed("The wallet channel is not ready yet (wallet relay slow or the phone's wallet is not responding). Open MetaMask on the phone you signed in with, check the network / proxy, then tap the button to try again.");
     loginFailed(getWalletErrorMessage(error) + " — tap the button to try again.");
   }
 }
@@ -301,7 +310,7 @@ async function startQrLogin() {
     hideQr(); console.error("WC QR", e);
     const m = String(e && e.message || e);
     if (m === "pair-timeout") return loginFailed("The QR code was not scanned in time — tap the button to try again.");
-    if (m === "relay-not-ready") return loginFailed("Could not reach the wallet relay — check the network / proxy and try again.");
+    if (m === "relay-not-ready" || m === "wallet-not-ready") return loginFailed("The wallet channel is not ready yet (wallet relay slow or the phone's wallet is not responding). Open MetaMask on the phone you signed in with, check the network / proxy, then tap the button to try again.");
     setLoginStatus(getWalletErrorMessage(e) + " — or install the MetaMask extension from metamask.io.");
   }
 }

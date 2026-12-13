@@ -144,9 +144,9 @@ function loginFailed(msg) {                        // 不用 alert(): 弹窗会�
 }
 async function finishWCSignIn() {
   const p = await getWalletConnectProvider();
-  // SDK 只在发起配对时订阅会话话题; 从 MetaMask 跳回后页面重载, 恢复出来的会话没有订阅 → 签名应答回不来 → 先补订;
-  // 电脑端再做一次真实往返探测 (手机端钱包在后台时不应答, 不探测)
-  if (!(await WCSUB.ready(p, { probe: !isMobileLike() }))) throw new Error("wallet-not-ready");
+  // SDK 只在发起配对时订阅会话话题; 从 MetaMask 跳回后页面重载, 恢复出来的会话没有订阅 → 签名应答回不来 → 先补订
+  // (不再做只读往返探测当闸门: 钱包对探测方法是否应答没有保证, 探测失败会把真正的签名请求挡住; 应答丢失交给 requestWithRetry 重发)
+  if (!(await WCSUB.ensureSubscribed(p))) throw new Error("wallet-not-ready");
   await login(p); sessionStorage.removeItem(WC_FLOW_KEY);
 }
 // 旧会话不可信: 钱包端可能早已删除, 而 SDK 的 eth_requestAccounts 只读本地缓存 (不问钱包), "探测存活"永远通过。
@@ -247,9 +247,9 @@ async function login(ethereumProvider) {
     if (!challenge.ok) return loginFailed("Login challenge was denied — tap the button to try again.");
 
     const message = challenge.message;
-    // 签名前确认通道真的通 (WalletConnect 恢复出来的会话默认没订阅 → 钱包签了, 应答也回不来; 中继慢时本地「已订阅」也不算数)
+    // 签名前补订会话话题 (WalletConnect 恢复出来的会话默认没订阅 → 钱包签了, 应答也回不来); 应答丢失由 requestWithRetry 重发兜底
     if (ethereumProvider !== getInjectedProvider() && typeof WCSUB !== "undefined") {
-      if (!(await WCSUB.ready(ethereumProvider, { probe: !isMobileLike() }))) throw new Error("wallet-not-ready");
+      if (!(await WCSUB.ensureSubscribed(ethereumProvider))) throw new Error("wallet-not-ready");
     }
     const SIGN_ARGS = { method: "personal_sign", params: [message, address] };
     const signature = (ethereumProvider === getInjectedProvider())

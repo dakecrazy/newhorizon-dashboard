@@ -80,6 +80,10 @@ th:first-child, td:first-child { text-align:left; padding-left:0; } th:last-chil
 /* hidden 属性必须真的隐藏: .btn/.card 自带 display, 会盖掉浏览器对 [hidden] 的默认 display:none (按钮本该一步步出现, 结果全显示) */
 [hidden] { display:none !important; }
 .live-row .btn { padding:10px 16px; font-size:13.5px; }
+/* Live 卡片内的操作反馈 (进度 / 报错): 就显示在按钮正下方 */
+.live-msg { font-size:13px; line-height:1.55; margin-top:10px; padding:8px 10px; border-radius:8px; background:rgba(255,255,255,.05); color:var(--fg, #eaeaea); }
+.live-msg.err { color:#ff9a9a; background:rgba(255,80,80,.10); }
+.live-msg.ok { color:#8ede9c; background:rgba(100,220,140,.08); }
 .btn.danger { background:var(--red); border-color:var(--red); color:#140505; }
 .live-row .btn.danger { background:var(--red); border-color:var(--red); color:#140505; }
 #bucket-msg { min-height:20px; font-size:13px; color:var(--dim); line-height:1.55; }
@@ -158,6 +162,7 @@ th:first-child, td:first-child { text-align:left; padding-left:0; } th:last-chil
     <button class="btn" id="live-approve" hidden>Approve in your wallet</button>
     <button class="btn danger" id="live-start" hidden>Start live engine</button>
   </div>
+  <div id="live-msg" class="live-msg" hidden></div>
   <div class="live-note">The engine trades through a trade-only API wallet that you approve from your own wallet. It can open and close positions on your Hyperliquid account; it can <b>never withdraw or transfer</b>. You can revoke it at any time in Hyperliquid → Settings → API. The engine is restricted to BTC, 1× isolated margin, at most 1.05× of your equity per order and 2 orders per hour, and every order attempt is written to an audit log. Real-money trading can lose value; the model's own backtest lost money in 2025 and 2026.</div>
 </div>
 

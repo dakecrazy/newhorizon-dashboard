@@ -201,15 +201,68 @@ async function signTypedData(address, typed, onStatus) {
     wcProvider = await UniversalProvider.init({ projectId: WC_PROJECT_ID, chains: [1], metadata: { name: "newhorizon", description: "newhorizon membership", url: "https://newhorizon.hk", icons: [] } });
   }
   const p = wcProvider;
-  if (!p.session) throw new Error("no-wallet-session");
   const mobile = isMobileLike();
-  // 恢复出来的会话没有订阅会话话题 → 先补订; 电脑端再做一次只读往返探测 (中继慢时本地「已订阅」不算数), 否则应答回不来
-  if (!(await WCSUB.ready(p, { probe: !mobile }))) throw new Error(mobile ? "wc-not-ready" : "wallet-not-ready");
+  if (!p.session && mobile) throw new Error("no-wallet-session");
+  // 电脑端: 没有会话, 或登录会话在钱包端早已失效 (下方 16 秒无应答) → 就地重新扫码配对, 不用退出重登
+  if (!p.session) { if (onStatus) onStatus("No wallet session on this device — scan the QR code with MetaMask on your phone to link it."); await reLinkWallet(p); }
+  const ARGS = { method: "eth_signTypedData_v4", params: [address, json] };
+  const firstMs = 16000;                       // 第一轮只等 16 秒 (每 8 秒重发一次): 无应答就判定会话失效, 直接走重新扫码
+  // 恢复出来的会话没有订阅会话话题 → 先补订, 否则请求发得出去、应答回不来
+  if (!(await WCSUB.ensureSubscribed(p))) throw new Error(mobile ? "wc-not-ready" : "wallet-not-ready");
   if (onStatus) onStatus(mobile ? "Opening MetaMask — approve the signature there." : "Signature request sent to your phone — open MetaMask on the phone you signed in with and approve it (WalletConnect does not push a notification).");
-  const req = WCSUB.requestWithRetry(p, { method: "eth_signTypedData_v4", params: [address, json] }, { timeoutMs: WC_SIGN_TIMEOUT_MS });   // 应答丢了 (中继不稳) 每 8 秒自动重发, 钱包端最多再弹一次相同确认
+  const r1 = WCSUB.requestWithRetry(p, ARGS, { timeoutMs: firstMs });
   if (mobile) setTimeout(openMetaMaskApp, 900);                   // 手机: 请求经中继发出后把 MetaMask 带到前台
-  try { return await WCSUB.withTimeout(req, WC_SIGN_TIMEOUT_MS, "wallet-timeout"); }
+  try { return await WCSUB.withTimeout(r1, firstMs + 1000, "wallet-timeout"); }
+  catch (e) {
+    const m = String(e && e.message);
+    if (m !== "wallet-timeout") throw new Error("wallet-rejected");     // 钱包明确拒绝
+    if (mobile) throw new Error("wallet-timeout");
+  }
+  // 第一轮 16 秒无应答: 这条登录会话多半在钱包端已经不存在 → 丢弃旧会话、重新扫码 (在同一个实例上)
+  if (onStatus) onStatus("No response from your wallet — the login session is probably stale. Scan the QR code with MetaMask on your phone to re-link; the approval signature follows right after.");
+  await reLinkWallet(p);
+  if (!(await WCSUB.ensureSubscribed(p))) throw new Error("wallet-not-ready");
+  if (onStatus) onStatus("Wallet re-linked — approve the signature on your phone.");
+  try { return await WCSUB.withTimeout(WCSUB.requestWithRetry(p, ARGS, { timeoutMs: WC_SIGN_TIMEOUT_MS }), WC_SIGN_TIMEOUT_MS + 1000, "wallet-timeout"); }
   catch (e) { throw new Error(String(e && e.message) === "wallet-timeout" ? "wallet-timeout" : "wallet-rejected"); }
+}
+// 丢弃全部旧会话, 在同一个 provider 实例上重新配对并显示二维码 (手机 MetaMask: 菜单 → Scan QR code → 批准连接)
+async function reLinkWallet(p) {
+  for (const s of (p.client && p.client.session && p.client.session.getAll ? p.client.session.getAll() : [])) {
+    try { await WCSUB.withTimeout(Promise.resolve(p.disconnect({ topic: s.topic })), 3000, "disconnect-timeout"); }
+    catch (e) { console.warn("WC disconnect", e); }
+  }
+  const onUri = (uri) => { showQr(uri); };
+  p.on("display_uri", onUri);
+  try { await WCSUB.withTimeout(p.connect({ namespaces: WC_RELINK_NS }), 300000, "pair-timeout"); }
+  catch (e) { throw new Error(String(e && e.message) === "pair-timeout" ? "no-wallet-session" : "wc-not-ready"); }
+  finally { try { if (p.off) p.off("display_uri", onUri); } catch (e) {} hideQr(); }
+}
+const WC_RELINK_NS = { eip155: { methods: ["personal_sign", "eth_signTypedData", "eth_signTypedData_v4", "net_version"], chains: ["eip155:1"], events: ["chainChanged", "accountsChanged"], accounts: [] } };
+async function showQr(uri) {
+  const p = wcProvider;                                             // 先等网页连上钱包中继再出码 (否则扫得太快, 连接请求在网页订阅前到达而丢失)
+  for (let i = 0; i < 80 && p && p.client && p.client.core && !p.client.core.relayer.connected; i++) await new Promise((r) => setTimeout(r, 100));
+  let ov = document.getElementById("wc-qr");
+  if (!ov) {
+    ov = document.createElement("div"); ov.id = "wc-qr";
+    ov.innerHTML = '<div class="wc-card"><div class="wc-t">Scan with MetaMask</div><img id="wc-qr-img" alt="WalletConnect QR code"><div class="wc-s">Open MetaMask on your phone → menu → Scan QR code, then approve the connection. The approval signature follows right after.</div><button id="wc-qr-x" type="button">Close</button></div>';
+    const st = document.createElement("style");
+    st.textContent = "#wc-qr{position:fixed;inset:0;z-index:50;background:rgba(0,0,0,.78);display:flex;align-items:center;justify-content:center;padding:20px}#wc-qr .wc-card{background:#0b0b0d;border:1px solid rgba(255,255,255,.14);border-radius:16px;padding:24px 24px 18px;text-align:center;max-width:320px;width:100%}#wc-qr .wc-t{font-size:16px;font-weight:600;margin-bottom:14px}#wc-qr img{width:248px;height:248px;image-rendering:pixelated;background:#fff;border-radius:8px;padding:6px}#wc-qr .wc-s{font-size:13px;color:rgba(255,255,255,.6);line-height:1.5;margin:12px 0 14px}#wc-qr button{background:transparent;border:1px solid rgba(255,255,255,.3);color:#fff;font:inherit;font-size:13px;padding:8px 14px;border-radius:8px;cursor:pointer}";
+    document.head.appendChild(st); document.body.appendChild(ov);
+    ov.querySelector("#wc-qr-x").onclick = hideQr;
+  }
+  const { qrcode } = await import("./qr.js");
+  const qr = qrcode(0, "M"); qr.addData(uri); qr.make();
+  ov.querySelector("#wc-qr-img").src = qr.createDataURL(8, 8);
+}
+function hideQr() { const ov = document.getElementById("wc-qr"); if (ov) ov.remove(); }
+// 远程排查用的一行诊断 (报错时附在卡片里, 用户原样转给我即可)
+function wcDiag() {
+  try {
+    const p = wcProvider; if (!p || !p.client) return "[diag: no wallet link on this page]";
+    const r = p.client.core.relayer, sub = r.subscriber, t = p.session && p.session.topic;
+    return "[diag relay=" + (r.connected ? 1 : 0) + " session=" + (t ? 1 : 0) + " subscribed=" + (t && (sub.topics || []).includes(t) ? 1 : 0) + " topic=" + (t ? t.slice(0, 8) : "-") + "]";
+  } catch (e) { return "[diag error]"; }
 }
 const isMobileLike = () => /Android|iPhone|iPad|iPod|Mobile/.test(navigator.userAgent) || (navigator.maxTouchPoints || 0) > 1;
 function openMetaMaskApp() {   // 与登录页 app.js 同一做法: 用真实 <a> 点击做跳转
@@ -220,8 +273,8 @@ function openMetaMaskApp() {   // 与登录页 app.js 同一做法: 用真实 <a
 function walletErrorText(e) {
   const m = String(e && e.message || e);
   if (m === "no-wallet-session") return "No wallet session on this device — sign in again with the MetaMask account you want to link, then press Approve.";
-  if (m === "wallet-not-ready") return "Your phone's wallet is not responding. Open MetaMask on the phone you signed in with (keep it on screen), wait a few seconds, then press Approve again.";
-  if (m === "wallet-timeout") return "No response from the wallet after 2 minutes. Open MetaMask on the phone you signed in with (WalletConnect does not push a notification), then press Approve again.";
+  if (m === "wallet-not-ready") return "The wallet channel could not be set up (wallet relay not reachable yet). Check the network / proxy, wait a few seconds, then press Approve again.";
+  if (m === "wallet-timeout") return "No response from your wallet. Open MetaMask on the phone you signed in with (keep it on screen), wait a few seconds, then press Approve again.";
   if (m === "wc-not-ready") return "Could not reach the wallet relay — check the network / proxy and press Approve again.";
   if (m === "wallet-rejected") return "Rejected in the wallet.";
   if (m === "wrong-account") return "MetaMask is on a different account — switch it to the account you signed in with (" + short(memberSession() && memberSession().address) + ").";
@@ -245,19 +298,25 @@ function renderLive(b) {
   $("live-start").disabled = !!L.allowed && !L.live_open;
   $("live-start").textContent = L.agent_address && !L.approved ? "Approve first" : (L.account_equity != null && L.account_equity < (L.min_nav || 1000) ? "Below " + fmt$(L.min_nav, 0) + " minimum" : "Start live engine");
 }
+// Live 卡片里的操作反馈: 必须写在卡片内 (按钮就在眼前), 不能只写在页面上方的全局提示行 —— 用户滚到卡片处点按钮时那一行在视野之外
+function liveMsg(text, kind) {
+  const el = document.getElementById("live-msg"); if (!el) return;
+  el.textContent = text || ""; el.className = "live-msg" + (kind ? " " + kind : ""); el.hidden = !text;
+}
 async function liveAction(fn) {
   busy = true;
-  try { const n = await fn(); await refresh(); setNote(typeof n === "string" ? n : "", 45); }
-  catch (e) { setNote(walletErrorText(e), 90); refresh().catch(() => {}); }   // 先把原因写出来再后台刷新 (刷新要等引擎联网, 不能让报错跟着等)
+  try { const n = await fn(); liveMsg(typeof n === "string" ? n : "", "ok"); await refresh(); setNote(typeof n === "string" ? n : "", 45); }
+  catch (e) { const t = walletErrorText(e) + " " + wcDiag(); liveMsg(t, "err"); setNote(t, 90); refresh().catch(() => {}); }   // 先把原因写出来再后台刷新 (刷新要等引擎联网, 不能让报错跟着等)
   finally { busy = false; }
 }
 $("live-create").onclick = () => liveAction(() => api("/api/bucket/agent", {}));
 $("live-approve").onclick = () => liveAction(async () => {
   const s = memberSession(); if (!s) return;
-  setNote("Preparing the approval message…", 180);
+  const step = (t) => { liveMsg(t); setNote(t, 180); };
+  step("Preparing the approval message…");
   const r = await api("/api/bucket/agent", {});                       // 幂等: 返回待签名的 typed_data
-  const sig = await signTypedData(s.address, r.approve_typed_data, (t) => setNote(t, 180));   // 过程中逐步告诉用户去哪里确认
-  setNote("Submitting the approval to Hyperliquid…", 60);
+  const sig = await signTypedData(s.address, r.approve_typed_data, step);   // 过程中逐步告诉用户去哪里确认
+  step("Submitting the approval to Hyperliquid…");
   const a = await api("/api/bucket/agent/approve", { signature: sig });
   if (!a.ok) return "Approval not confirmed: " + ((a.raw && a.raw.response) || a.error || "unknown");   // 未入金时 HL 会在这里拒绝
   return "API wallet approved.";

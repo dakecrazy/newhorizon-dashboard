@@ -164,21 +164,49 @@ function renderChart(eq) {
 
 // ---- Live: 授权 trade-only API wallet (agent) + 开 live 桶 ----
 const WC_PROJECT_ID = "5f82a195ab3705e2d48293bf139ace76";
+if (typeof WCSUB === "undefined") {   // wcsub.js 万一没加载出来 (网络): 最小兜底, 不能让授权流程因为缺一个工具函数而报 ReferenceError
+  window.WCSUB = {
+    async ensureSubscribed(p) { try { const t = p.session && p.session.topic, sub = p.client.core.relayer.subscriber; if (t && !(sub.topics || []).includes(t)) await p.client.core.relayer.subscribe(t); return true; } catch (e) { return false; } },
+    withTimeout: (pr, ms, label) => Promise.race([pr, new Promise((_, rej) => setTimeout(() => rej(new Error(label)), ms))]),
+  };
+}
+const WC_SIGN_TIMEOUT_MS = 120000;                 // 钱包 2 分钟没应答就明确告诉用户 (而不是一直 "Approve the API wallet…")
 const short = (a) => (a ? a.slice(0, 6) + "…" + a.slice(-4) : "—");
-async function signTypedData(address, typed) {
+const sameAddr = (a, b) => String(a).toLowerCase() === String(b).toLowerCase();
+// 签名通道: ① 电脑装了 MetaMask 插件 → 插件弹窗 (必要时先弹"连接"确认) ② 否则走登录时的 WalletConnect 会话 → 请求推到手机钱包
+async function signTypedData(address, typed, onStatus) {
   const json = JSON.stringify(typed);
   const inj = window.ethereum;
-  if (inj && inj.request) {                       // 桌面插件: 当前连接的账户就是登录地址 → 直接签
-    try {
-      const accs = (await inj.request({ method: "eth_accounts" })) || [];
-      if (accs.some((a) => String(a).toLowerCase() === String(address).toLowerCase())) return await inj.request({ method: "eth_signTypedData_v4", params: [accs.find((a) => String(a).toLowerCase() === String(address).toLowerCase()), json] });
-    } catch (e) { if (/denied|reject/i.test(String(e && e.message || e))) throw e; }
+  if (inj && inj.request) {
+    let accs = [];
+    try { accs = (await inj.request({ method: "eth_accounts" })) || []; } catch (e) { accs = []; }
+    if (!accs.some((a) => sameAddr(a, address))) {                  // 插件里有这个账户, 但本站还没连过 → 让插件弹"连接"确认
+      if (onStatus) onStatus("Connecting to the MetaMask extension…");
+      try { accs = (await inj.request({ method: "eth_requestAccounts" })) || []; }
+      catch (e) { throw new Error("wallet-rejected"); }
+    }
+    const acc = accs.find((a) => sameAddr(a, address));
+    if (!acc) throw new Error("wrong-account");                     // 插件当前选的是别的账户
+    if (onStatus) onStatus("Confirm the signature in the MetaMask window…");
+    try { return await WCSUB.withTimeout(inj.request({ method: "eth_signTypedData_v4", params: [acc, json] }), WC_SIGN_TIMEOUT_MS, "wallet-timeout"); }
+    catch (e) { throw new Error(String(e && e.message) === "wallet-timeout" ? "wallet-timeout" : "wallet-rejected"); }
   }
-  // 扫码 / 手机登录留下的 WalletConnect 会话: 请求经中继推到手机钱包 (和登录签名同一条通道)
   const { default: UniversalProvider } = await import("./wc.js");
   const p = await UniversalProvider.init({ projectId: WC_PROJECT_ID, chains: [1], metadata: { name: "newhorizon", description: "newhorizon membership", url: "https://newhorizon.hk", icons: [] } });
   if (!p.session) throw new Error("no-wallet-session");
-  return await p.request({ method: "eth_signTypedData_v4", params: [address, json] });
+  if (!(await WCSUB.ensureSubscribed(p))) throw new Error("wc-not-ready");   // 恢复出来的会话没有订阅会话话题 → 先补订, 否则应答回不来
+  if (onStatus) onStatus("Signature request sent to your phone — open MetaMask on the phone you signed in with and approve it (WalletConnect does not push a notification).");
+  try { return await WCSUB.withTimeout(p.request({ method: "eth_signTypedData_v4", params: [address, json] }), WC_SIGN_TIMEOUT_MS, "wallet-timeout"); }
+  catch (e) { throw new Error(String(e && e.message) === "wallet-timeout" ? "wallet-timeout" : "wallet-rejected"); }
+}
+function walletErrorText(e) {
+  const m = String(e && e.message || e);
+  if (m === "no-wallet-session") return "No wallet session on this device — sign in again with the MetaMask account you want to link, then press Approve.";
+  if (m === "wallet-timeout") return "No response from the wallet after 2 minutes. Open MetaMask on the phone you signed in with (WalletConnect does not push a notification), then press Approve again.";
+  if (m === "wc-not-ready") return "Could not reach the wallet relay — check the network / proxy and press Approve again.";
+  if (m === "wallet-rejected") return "Rejected in the wallet.";
+  if (m === "wrong-account") return "MetaMask is on a different account — switch it to the account you signed in with (" + short(memberSession() && memberSession().address) + ").";
+  return friendly(e);
 }
 function renderLive(b) {
   const card = $("live-card"); if (!card) return;
@@ -190,7 +218,7 @@ function renderLive(b) {
     : '<span class="livedot"></span>API wallet approved · account equity ' + (L.account_equity == null ? "—" : fmt$(L.account_equity, 0)) + (L.account_equity != null && L.account_equity < (L.min_nav || 1000) ? ' <span class="neg">(below the ' + fmt$(L.min_nav, 0) + ' minimum)</span>' : "");
   $("live-detail").innerHTML = (L.testnet ? '<b class="badge">TESTNET</b> · ' : "") + 'model ' + (L.model_sha || "—") + ((L.model_train_end || (b.engine || {}).model_train_end) ? " (trained to " + String(L.model_train_end || (b.engine || {}).model_train_end).slice(0, 10) + ")" : "") +
     " · BTC only · 1× isolated · notional ≤ 1.05× equity per order · ≤ 2 orders per hour" +
-    (runningLive ? " · <b>RUNNING WITH REAL MONEY</b>" : "") + (L.error && L.agent_address ? " · " + L.error : "") + (L.risk_warn ? "<br><b class=\"neg\">⚠ " + L.risk_warn + "</b>" : "");
+    (runningLive ? " · <b>RUNNING WITH REAL MONEY</b>" : "") + (L.error && L.agent_address && !/^role=missing/.test(String(L.error)) ? " · " + L.error : "") + (L.risk_warn ? "<br><b class=\"neg\">⚠ " + L.risk_warn + "</b>" : "");
   $("live-create").hidden = !L.allowed || !!L.agent_address;
   $("live-approve").hidden = !L.allowed || !L.agent_address || !!L.approved;
   // 三步各露一个按钮: 没有 agent → Create; 有 agent 未授权 → Approve; 已授权 → Start live engine (权益不足时禁用并说明)
@@ -200,16 +228,17 @@ function renderLive(b) {
 }
 async function liveAction(fn) {
   busy = true;
-  try { const n = await fn(); await refresh(); setNote(typeof n === "string" ? n : "", 30); }
-  catch (e) { setNote(/no-wallet-session/.test(String(e && e.message || e)) ? "No wallet session for signing — sign in again with the wallet you want to link, then come back." : friendly(e), 40); }
+  try { const n = await fn(); await refresh(); setNote(typeof n === "string" ? n : "", 45); }
+  catch (e) { setNote(walletErrorText(e), 90); refresh().catch(() => {}); }   // 先把原因写出来再后台刷新 (刷新要等引擎联网, 不能让报错跟着等)
   finally { busy = false; }
 }
 $("live-create").onclick = () => liveAction(() => api("/api/bucket/agent", {}));
 $("live-approve").onclick = () => liveAction(async () => {
   const s = memberSession(); if (!s) return;
-  setNote("Approve the API wallet in your wallet…", 120);
+  setNote("Preparing the approval message…", 180);
   const r = await api("/api/bucket/agent", {});                       // 幂等: 返回待签名的 typed_data
-  const sig = await signTypedData(s.address, r.approve_typed_data);
+  const sig = await signTypedData(s.address, r.approve_typed_data, (t) => setNote(t, 180));   // 过程中逐步告诉用户去哪里确认
+  setNote("Submitting the approval to Hyperliquid…", 60);
   const a = await api("/api/bucket/agent/approve", { signature: sig });
   if (!a.ok) return "Approval not confirmed: " + ((a.raw && a.raw.response) || a.error || "unknown");   // 未入金时 HL 会在这里拒绝
   return "API wallet approved.";

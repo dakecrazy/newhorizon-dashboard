@@ -1,6 +1,13 @@
 // Update to your deployed Worker URL, e.g. https://equity-worker.<account>.workers.dev
 const API = window.NH_API || "https://api.newhorizon.hk";
 //const API = "http://localhost:57745";
+// wcsub.js 万一没加载出来 (网络) 也不能让登录坏掉: 这里放一份最小兜底
+if (typeof WCSUB === "undefined") {
+  window.WCSUB = {
+    async ensureSubscribed(p) { try { const t = p.session && p.session.topic, sub = p.client.core.relayer.subscriber; if (t && !(sub.topics || []).includes(t)) await p.client.core.relayer.subscribe(t); return true; } catch (e) { return false; } },
+    withTimeout: (pr, ms, label) => Promise.race([pr, new Promise((_, rej) => setTimeout(() => rej(new Error(label)), ms))]),
+  };
+}
 
 const MARKET_INTERVAL_MS = 12_000;
 
@@ -127,7 +134,18 @@ function armRetry(label, fn) {
   const b = document.getElementById("login"); if (!b) return;
   b.textContent = label; b.onclick = () => { b.onclick = null; fn().catch((e) => { console.error(e); setLoginStatus(getWalletErrorMessage(e)); }); };
 }
-async function finishWCSignIn() { const p = await getWalletConnectProvider(); await login(p); sessionStorage.removeItem(WC_FLOW_KEY); }
+const SIGN_TIMEOUT_MS = 150000;                    // 签名请求 2.5 分钟没应答 → 明确提示 (而不是永远 Waiting for MetaMask…)
+const PAIR_TIMEOUT_MS = 300000;                    // 二维码 5 分钟没人扫 → 提示重试
+function loginFailed(msg) {                        // 不用 alert(): 弹窗会卡住页面 (状态行停在旧文案, 用户只看到 "Waiting for MetaMask…")
+  console.warn("login:", msg); setLoginStatus(msg);
+  const b = document.getElementById("login"); if (b && /…$/.test(b.textContent)) b.textContent = "Connect MetaMask";
+}
+async function finishWCSignIn() {
+  const p = await getWalletConnectProvider();
+  // SDK 只在发起配对时订阅会话话题; 从 MetaMask 跳回后页面重载, 恢复出来的会话没有订阅 → 签名应答回不来 → 先补订
+  if (!(await WCSUB.ensureSubscribed(p))) throw new Error("relay-not-ready");
+  await login(p); sessionStorage.removeItem(WC_FLOW_KEY);
+}
 // 旧会话不可信: 钱包端可能早已删除, 而 SDK 的 eth_requestAccounts 只读本地缓存 (不问钱包),
 // "探测存活"永远通过 → personal_sign 发给没人听的会话 → 页面一直 Waiting、二维码不出 (用户实测: 清站点数据才恢复)。
 // 登录一律重新配对: 丢弃本地会话 → connect() 必然触发 display_uri → 出二维码 / 拉起 App。
@@ -168,11 +186,10 @@ async function showQr(uri) {
 }
 function hideQr() { const ov = document.getElementById("wc-qr"); if (ov) ov.remove(); }
 async function loginWithWalletConnectQR() {
-  const p = await freshWCProvider(await getWalletConnectProvider());   // 每次都重新配对 → 一定出二维码 (旧会话的签名请求可能无人应答)
-  if (!p.session) {
-    setLoginStatus("Scan the QR code with MetaMask on your phone…");
-    try { await p.connect({ namespaces: WC_NAMESPACES }); } finally { hideQr(); }
-  }
+  const p = await freshWCProvider(await getWalletConnectProvider());   // 旧会话一律丢弃 (disconnect) → 下面必然重新配对出二维码
+  setLoginStatus("Scan the QR code with MetaMask on your phone…");
+  try { await WCSUB.withTimeout(p.connect({ namespaces: WC_NAMESPACES }), PAIR_TIMEOUT_MS, "pair-timeout"); }   // 即使残留旧会话也重新配对: 旧会话可能早已没人应答
+  finally { hideQr(); }
   setLoginStatus("Wallet connected. Approve the login signature on your phone…");
   await finishWCSignIn();
 }
@@ -194,13 +211,13 @@ function metaMaskIntentLink() {
 async function login(ethereumProvider) {
   ethereumProvider = ethereumProvider || getInjectedProvider();
   if (!ethereumProvider || typeof ethereumProvider.request !== "function") {
-    alert("未检测到可用的钱包插件，请确认 MetaMask 已安装并启用。");
+    loginFailed("No wallet detected. Install the MetaMask extension from metamask.io, or open this site on your phone.");
     return;
   }
   try {
     setLoginStatus("Waiting for MetaMask…");
     if (!ethereumProvider || typeof ethereumProvider.request !== "function") {
-      alert("未检测到可用的钱包插件，请确认 MetaMask 已安装并启用。");
+      loginFailed("No wallet detected. Install the MetaMask extension from metamask.io, or open this site on your phone.");
       return;
     }
 
@@ -217,23 +234,27 @@ async function login(ethereumProvider) {
     if (!challengeRes.ok) throw new Error(`challenge HTTP ${challengeRes.status}`);
 
     const challenge = await challengeRes.json();
-    if (!challenge.ok) return alert("Denied");
+    if (!challenge.ok) return loginFailed("Login challenge was denied — tap the button to try again.");
 
     const message = challenge.message;
-    const signature = await ethereumProvider.request({
-      method: "personal_sign",
-      params: [message, address]
-    });
+    // 签名前确保已订阅会话话题 (WalletConnect 恢复出来的会话默认没订阅 → 钱包签了, 应答也回不来)
+    if (ethereumProvider !== getInjectedProvider() && typeof WCSUB !== "undefined") {
+      try { await WCSUB.ensureSubscribed(ethereumProvider); } catch (e) { console.warn("ensureSubscribed", e); }
+    }
+    const signature = await WCSUB.withTimeout(ethereumProvider.request({ method: "personal_sign", params: [message, address] }), SIGN_TIMEOUT_MS, "sign-timeout");
 
     const res = await fetch(`${API}/verify`, {
       method: "POST",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({ address, signature, message })
     });
-    if (!res.ok) throw new Error(`verify HTTP ${res.status}`);
+    if (!res.ok) {
+      let why = ""; try { why = (await res.json()).error || ""; } catch (e) {}
+      throw new Error(`verify HTTP ${res.status}${why ? " (" + why + ")" : ""}`);
+    }
 
     const data = await res.json();
-    if (!data.ok) return alert("Denied");
+    if (!data.ok) return loginFailed("Signature was not accepted — tap the button to try again.");
 
     saveAuthSession(data.token, address);
     // 分流 (按角色): owner / 会员 (NEU 月费有效) → 个人交易页; 非会员 → 广告页 (含开通入口)
@@ -242,8 +263,11 @@ async function login(ethereumProvider) {
     window.location.href = role === "owner" || data.member ? "member.html" : "dashboard.html";
   } catch (error) {
     console.error(error);
-    setLoginStatus("");
-    alert(getWalletErrorMessage(error));
+    const m = String(error && error.message || error);
+    if (m === "sign-timeout") return loginFailed("No response from the wallet after 2.5 minutes. Open MetaMask (on the phone you scanned with) and approve the signature, then tap the button to try again.");
+    if (m === "pair-timeout") return loginFailed("The QR code was not scanned in time — tap the button to try again.");
+    if (m === "relay-not-ready") return loginFailed("Could not reach the wallet relay — check the network / proxy and try again.");
+    loginFailed(getWalletErrorMessage(error) + " — tap the button to try again.");
   }
 }
 
@@ -269,7 +293,13 @@ document.getElementById("login").onclick = async () => {
 async function startQrLogin() {
   setLoginStatus("Scan the QR code with MetaMask on your phone…");
   try { await loginWithWalletConnectQR(); }
-  catch (e) { hideQr(); console.error("WC QR", e); setLoginStatus(getWalletErrorMessage(e) + " — or install the MetaMask extension from metamask.io."); }
+  catch (e) {
+    hideQr(); console.error("WC QR", e);
+    const m = String(e && e.message || e);
+    if (m === "pair-timeout") return loginFailed("The QR code was not scanned in time — tap the button to try again.");
+    if (m === "relay-not-ready") return loginFailed("Could not reach the wallet relay — check the network / proxy and try again.");
+    setLoginStatus(getWalletErrorMessage(e) + " — or install the MetaMask extension from metamask.io.");
+  }
 }
 // 电脑有插件但想用手机钱包: 状态行下面的小链接
 const altLink = document.getElementById("login-alt");

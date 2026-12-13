@@ -7,7 +7,7 @@
   const canvas = document.createElement('canvas'); canvas.id = 'bh-full';
   canvas.style.cssText = 'position:fixed;inset:0;width:100vw;height:100vh;z-index:1;pointer-events:none;';
   const gl = canvas.getContext('webgl', { alpha: true, premultipliedAlpha: true, antialias: true });
-  if (!gl) { old.style.display = 'none'; if (svgEl) svgEl.style.display = ''; return; }  // 无 WebGL: 直接用原图
+  if (!gl) { document.documentElement.classList.remove('bh-pending'); old.style.display = 'none'; if (svgEl) svgEl.style.display = ''; return; }  // 无 WebGL: 直接用原图
   document.body.classList.add('bh-intro');   // 开场期间隐藏按钮, 实体化后浮现
   const st = document.createElement('style');
   st.textContent = 'body>*:not(#bh-full):not(.market-bar){position:relative;z-index:2}.logo #blackhole{display:none}.logo #blackhole-fallback{opacity:0;transition:opacity 1.2s ease}.logo.bh-ready>span{visibility:hidden;opacity:0;transition:opacity 1.1s ease}.logo.bh-solid>span{visibility:visible;opacity:1}.logo.bh-solid #blackhole-fallback{opacity:1}';
@@ -136,7 +136,9 @@
     at('aHome', 2, 0); at('aSeed', 4, 8); at('aKind', 3, 24); at('aCol', 3, 36);
     gl.uniform2f(uHole, hole[0], hole[1]); gl.uniform1f(uHR, holeR); gl.uniform1f(uAsp, A);
     canvas.width = innerWidth * dpr; canvas.height = innerHeight * dpr; gl.viewport(0, 0, canvas.width, canvas.height);
-    document.querySelector('.logo').classList.add('bh-ready'); ready = true; return true;
+    document.querySelector('.logo').classList.add('bh-ready'); ready = true;
+    document.documentElement.classList.remove('bh-pending');   // 粒子即将画第一帧 → 交接 (此前首屏隐藏静态 logo/按钮, 避免先闪一下静态页)
+    return true;
   }
   const logoEl = document.querySelector('.logo');
   function render(t) { gl.clear(gl.COLOR_BUFFER_BIT); gl.uniform1f(uT, t); gl.drawArrays(gl.POINTS, 0, N); if (t >= 7.0 && !logoEl.classList.contains('bh-solid')) logoEl.classList.add('bh-solid'); }

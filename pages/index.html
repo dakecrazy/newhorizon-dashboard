@@ -211,6 +211,9 @@ html.mobile #login-alt { display: none; }   /* 手机走深链拉起 App, 不需
 
  </style>
 <script>/* 手机标记: 隐藏扫码按钮 (UA 或多点触控) */ if (/Android|iPhone|iPad|iPod|Mobile/.test(navigator.userAgent) || navigator.maxTouchPoints > 1) document.documentElement.classList.add("mobile");</script>
+<script>/* 首屏不闪静态页: 支持 WebGL 时先隐藏 logo 与按钮, 等粒子动画就绪 (blackhole5.js 加 .bh-ready) 再交接; 6 秒内动画没起来就还原静态页, 绝不留白屏 */
+(function(){try{var c=document.createElement('canvas');var g=c.getContext('webgl',{alpha:true})||c.getContext('experimental-webgl');if(!g)return;var h=document.documentElement;h.classList.add('bh-pending');setTimeout(function(){if(!document.querySelector('.logo.bh-ready'))h.classList.remove('bh-pending');},6000);}catch(e){}})();</script>
+<style>html.bh-pending .logo, html.bh-pending .actions { opacity:0; }</style>
 </head>
 <body>
  <div class="logo">
@@ -238,6 +241,7 @@ html.mobile #login-alt { display: none; }   /* 手机走深链拉起 App, 不需
  <p id="status"></p>
  </div>
 
+<script src="wcsub.js"></script>
 <script src="blackhole5.js"></script>
 <script src="app.js"></script>
 </body>

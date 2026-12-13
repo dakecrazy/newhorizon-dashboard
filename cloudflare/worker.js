@@ -66,7 +66,8 @@ async function challenge(req, env) {
   const nonce = crypto.randomUUID();
   const key = `nonce:${address.toLowerCase()}`;
 
-  await env.NEWHORIZON_WORKER.put(key, nonce, { expirationTtl: 300 });
+  // 15 分钟: 手机扫码登录时, 用户在手机上批准连接、再找到签名请求, 5 分钟不够 (超时后 verify 回 401, 用户只看到一直 Waiting)
+  await env.NEWHORIZON_WORKER.put(key, nonce, { expirationTtl: 900 });
 
   const message = `Equity Dashboard Login\nNonce: ${nonce}`;
   return jsonResponse({ ok: true, message });
@@ -81,23 +82,23 @@ async function verify(req, env) {
   const nonceKey = `nonce:${address.toLowerCase()}`;
   const nonce = await env.NEWHORIZON_WORKER.get(nonceKey);
   if (!nonce) {
-    return jsonResponse({ ok: false }, { status: 401 });
+    return jsonResponse({ ok: false, error: "nonce expired or not found" }, { status: 401 });
   }
 
   const expectedMessage = `Equity Dashboard Login\nNonce: ${nonce}`;
   if (message !== expectedMessage) {
-    return jsonResponse({ ok: false }, { status: 401 });
+    return jsonResponse({ ok: false, error: "message does not match the challenge" }, { status: 401 });
   }
 
   let recovered;
   try {
     recovered = verifyMessage(message, signature);
   } catch {
-    return jsonResponse({ ok: false }, { status: 401 });
+    return jsonResponse({ ok: false, error: "malformed signature" }, { status: 401 });
   }
 
   if (recovered.toLowerCase() !== address.toLowerCase()) {
-    return jsonResponse({ ok: false }, { status: 401 });
+    return jsonResponse({ ok: false, error: "signature from a different account" }, { status: 401 });
   }
 
   // 2026-12: 登录对所有人开放。可选：设置 ALLOWED_ADDRESSES (逗号分隔) 则恢复白名单；未设置 = 放行。

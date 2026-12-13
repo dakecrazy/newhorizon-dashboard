@@ -217,12 +217,15 @@ async function signTypedData(address, typed, onStatus) {
   // → 链从签名内容里读, 不写死: 主网 42161 (Arbitrum One), 测试网 421614 (Arbitrum Sepolia)
   const CHAIN = sigChainId(typed);
   const covers = () => { const ns = p.session && p.session.namespaces && p.session.namespaces.eip155; return !!(ns && (ns.chains || []).some((c) => String(c).toLowerCase() === CHAIN)); };
+  let relinked = false;                              // 本次点击里是否已经重新扫码过 (不重复弹码)
   if (!p.session || !covers()) {                       // 没有会话, 或这条连接没覆盖签名所在的链 → 丢弃旧会话、重新扫码 (新会话把它带上)
     if (mobile) throw new Error("no-wallet-session");
     if (onStatus) onStatus(p.session
       ? "This wallet link was approved without " + chainName(CHAIN) + " — the network the approval is signed on. Scan the QR code with MetaMask on your phone to re-link (approve the network when asked); the approval signature follows right after."
       : "No wallet session on this device — scan the QR code with MetaMask on your phone to link it.");
-    await reLinkWallet(p, [CHAIN]);
+    await reLinkWallet(p, [CHAIN]); relinked = true;
+    // 钱包批准连接时可能不给这条链 (实测: MetaMask 手机端默认隐藏测试网, 扫码后只给了 Arbitrum One) → 明说, 不再反复弹码
+    if (!covers()) throw wcErr("chain-not-granted", { message: chainName(CHAIN) });
   }
   const ARGS = { method: "eth_signTypedData_v4", params: [address, json] };
   const send = () => p.client.request({ topic: p.session.topic, chainId: CHAIN, request: ARGS });   // 显式发在签名内容里的那条链上
@@ -240,12 +243,13 @@ async function signTypedData(address, typed, onStatus) {
       if (onStatus) onStatus("No response from your wallet — the login session is probably stale. Scan the QR code with MetaMask on your phone to re-link; the approval signature follows right after.");
     } else {                                          // 钱包 / SDK 明确拒绝
       // 「must provide (a permitted) Ethereum address」= 钱包在签名所在的链上没给本站任何账户 (MetaMask 手机端按链分别记权限) → 同样走重新扫码
-      if (!/request\(\) (method|chainId)|active chainId|must provide (an? )?(permitted )?Ethereum address/i.test(errDetail(e)) || mobile) throw wcErr("wallet-rejected", e);   // 用户拒绝或其它原因: 把真实原因报出来
+      if (relinked || !/request\(\) (method|chainId)|active chainId|must provide (an? )?(permitted )?Ethereum address/i.test(errDetail(e)) || mobile) throw wcErr("wallet-rejected", e);   // 已经重连过一次 / 用户拒绝 / 其它原因: 把真实原因报出来, 不再弹码
       // 这条会话没有授权这类请求 / 这条链 (钱包批准连接时没带上) → 重新扫码配对后再发一次
       if (onStatus) onStatus("The wallet has not granted this site your account on " + chainName(CHAIN) + " (the network the approval is signed on). Scan the QR code with MetaMask on your phone to re-link (approve the network when asked); the approval signature follows right after.");
     }
   }
   await reLinkWallet(p, [CHAIN]);
+  if (!covers()) throw wcErr("chain-not-granted", { message: chainName(CHAIN) });
   if (!(await WCSUB.ensureSubscribed(p))) throw new Error("wallet-not-ready");
   if (onStatus) onStatus("Wallet re-linked — approve the signature on your phone.");
   try { return await WCSUB.withTimeout(WCSUB.requestWithRetry(send, null, { timeoutMs: WC_SIGN_TIMEOUT_MS }), WC_SIGN_TIMEOUT_MS + 1000, "wallet-timeout"); }
@@ -334,6 +338,7 @@ function walletErrorText(e) {
   if (m === "wallet-timeout") return "No response from your wallet. Open MetaMask on the phone you signed in with (keep it on screen), wait a few seconds, then press Approve again.";
   if (m === "wc-not-ready") return "Could not reach the wallet relay — check the network / proxy and press Approve again.";
   if (m === "wallet-rejected") return "Rejected in the wallet" + (e && e.detail ? " — " + String(e.detail).replace(/[.\s]+$/, "") : "") + ".";
+  if (m === "chain-not-granted") return "Your wallet connected without " + (e && e.detail ? e.detail : "the network") + " — the network this approval is signed on — so the signature cannot be sent. (MetaMask mobile hides test networks by default; turn on “Show test networks” in its network selector, then press Approve again and make sure " + (e && e.detail ? e.detail : "that network") + " is included when you scan.)";
   if (m === "wrong-account") return "The MetaMask browser extension is on a different account — switch the extension to the account you signed in with (" + short(memberSession() && memberSession().address) + "), then press Approve again.";
   return friendly(e);
 }

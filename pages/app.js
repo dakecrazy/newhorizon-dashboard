@@ -6,7 +6,7 @@ if (typeof WCSUB === "undefined") {
   window.WCSUB = {
     async ensureSubscribed(p) { try { const t = p.session && p.session.topic, sub = p.client.core.relayer.subscriber; if (t && !(sub.topics || []).includes(t)) await p.client.core.relayer.subscribe(t); return true; } catch (e) { return false; } },
     ready(p) { return this.ensureSubscribed(p); },
-    requestWithRetry(p, args, o) { return this.withTimeout(p.request(args), (o && o.timeoutMs) || 120000, "wallet-timeout"); },
+    requestWithRetry(send, args, o) { const call = typeof send === "function" ? send : () => send.request(args); return this.withTimeout(call(), (o && o.timeoutMs) || 120000, "wallet-timeout"); },
     withTimeout: (pr, ms, label) => Promise.race([pr, new Promise((_, rej) => setTimeout(() => rej(new Error(label)), ms))]),
   };
 }
@@ -110,7 +110,10 @@ function metaMaskAppLink() {
 // ---- WalletConnect v2 (Reown): 手机无注入钱包时, 拉起 MetaMask App 授权/签名后跳回本页 ----
 const WC_PROJECT_ID = "5f82a195ab3705e2d48293bf139ace76";
 const WC_FLOW_KEY = "nh_wc_flow";
-const WC_NAMESPACES = { eip155: { methods: ["eth_sendTransaction", "eth_signTransaction", "eth_sign", "personal_sign", "eth_signTypedData", "eth_signTypedData_v4", "wallet_switchEthereumChain", "net_version"], chains: ["eip155:1"], events: ["chainChanged", "accountsChanged"], accounts: [] } };   // net_version: 只读、钱包不弹窗, 用作「通道是否真的通」的往返探测
+// 钱包连接所在的链 = Hyperliquid 主网签名所在的链 (Arbitrum One)。之前写的是 eip155:1 (站点最早按以太坊主网写的), 与 Hyperliquid 无关,
+// 且会让 MetaMask 手机端拒绝授权签名: 它按「签名内容里的链」核对账户权限, 连接时没授权那条链就直接 -32602 且不弹窗。
+const WC_CHAIN = 42161;                            // eip155:42161 Arbitrum One (官方 JS SDK 主网 approveAgent 的签名链; 测试网是 421614, 会员页会按签名内容自动补连)
+const WC_NAMESPACES = { eip155: { methods: ["eth_sendTransaction", "eth_signTransaction", "eth_sign", "personal_sign", "eth_signTypedData", "eth_signTypedData_v4", "wallet_switchEthereumChain", "net_version"], chains: ["eip155:" + WC_CHAIN], events: ["chainChanged", "accountsChanged"], accounts: [] } };
 let wcProvider = null;
 function openMetaMaskApp() {   // 已有会话/待处理请求: 只需把 App 带到前台
   const universal = "https://metamask.app.link/";
@@ -125,7 +128,7 @@ function openMetaMaskWC(uri) {   // 新配对: 带 wc: URI 拉起
 async function getWalletConnectProvider() {
   if (wcProvider) return wcProvider;
   const { default: UniversalProvider } = await import("./wc.js");
-  const p = await UniversalProvider.init({ projectId: WC_PROJECT_ID, chains: [1], metadata: { name: "newhorizon", description: "newhorizon membership", url: "https://newhorizon.hk", icons: [] } });
+  const p = await UniversalProvider.init({ projectId: WC_PROJECT_ID, chains: [WC_CHAIN], metadata: { name: "newhorizon", description: "newhorizon membership", url: "https://newhorizon.hk", icons: [] } });
   p.on("display_uri", (uri) => { if (isMobileLike()) openMetaMaskWC(uri); else showQr(uri); });   // 手机: 深链; 电脑: 二维码
   const orig = p.request.bind(p);
   p.request = async (args) => { const res = orig(args); if (args && args.method === "personal_sign" && isMobileLike()) setTimeout(openMetaMaskApp, 900); return res; };   // 手机: 签名请求发出后把 MetaMask 带到前台

@@ -21,12 +21,13 @@ window.WCSUB = {
   },
   // 发一个需要钱包应答的请求 (仅 WalletConnect 通道用): 中继不稳时应答会丢 (实测: 同一条会话上一秒的只读请求能回、下一秒的签名应答就丢),
   // → 每隔 retryMs 没应答就重发同一个请求 (钱包端最多再弹一次相同的确认), 总超时 timeoutMs。钱包明确拒绝 (非超时) 立刻抛出。
-  async requestWithRetry(p, args, { timeoutMs = 120000, retryMs = 8000 } = {}) {
+  async requestWithRetry(send, args, { timeoutMs = 120000, retryMs = 8000 } = {}) {
+    const call = typeof send === "function" ? send : () => send.request(args);     // 传函数: 调用方自己决定链 / 话题 (如签名必须发在签名内容里的那条链上)
     const start = Date.now();
     for (let i = 0; ; i++) {
       const left = timeoutMs - (Date.now() - start);
       if (left <= 0) break;
-      try { return await this.withTimeout(p.request(args), Math.min(retryMs, left), "__wc_retry__"); }
+      try { return await this.withTimeout(call(), Math.min(retryMs, left), "__wc_retry__"); }
       catch (e) { if (String(e && e.message) !== "__wc_retry__") throw e; }   // 钱包拒绝/不支持 → 不重试
     }
     throw new Error("wallet-timeout");

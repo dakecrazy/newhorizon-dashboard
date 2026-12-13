@@ -168,7 +168,7 @@ if (typeof WCSUB === "undefined") {   // wcsub.js 万一没加载出来 (网络)
   window.WCSUB = {
     async ensureSubscribed(p) { try { const t = p.session && p.session.topic, sub = p.client.core.relayer.subscriber; if (t && !(sub.topics || []).includes(t)) await p.client.core.relayer.subscribe(t); return true; } catch (e) { return false; } },
     ready(p) { return this.ensureSubscribed(p); },
-    requestWithRetry(p, args, o) { return this.withTimeout(p.request(args), (o && o.timeoutMs) || 120000, "wallet-timeout"); },
+    requestWithRetry(send, args, o) { const call = typeof send === "function" ? send : () => send.request(args); return this.withTimeout(call(), (o && o.timeoutMs) || 120000, "wallet-timeout"); },
     withTimeout: (pr, ms, label) => Promise.race([pr, new Promise((_, rej) => setTimeout(() => rej(new Error(label)), ms))]),
   };
 }
@@ -188,8 +188,14 @@ async function signTypedData(address, typed, onStatus) {
   if (viaInj && inj) { try { accs = (await inj.request({ method: "eth_accounts" })) || []; } catch (e) { accs = []; } }
   if (viaInj && inj && !accs.some((a) => sameAddr(a, address)) && !ch) viaInj = false;
   if (viaInj && inj) {
-    if (!accs.some((a) => sameAddr(a, address))) {                  // 插件里有这个账户, 但本站还没连过 → 让插件弹"连接"确认
-      if (onStatus) onStatus("Connecting to the MetaMask extension…");
+    // MetaMask (尤其手机端内置浏览器) 要求「钱包当前网络 = 签名内容里的链」, 且账户授权按网络分别记 → 先切到那条链, 再确认账户
+    const hex = "0x" + BigInt(sigChainId(typed).split(":")[1]).toString(16);
+    if (onStatus) onStatus("Switching the wallet to " + chainName(sigChainId(typed)) + " (the network the approval is signed on)…");
+    try { await WCSUB.withTimeout(inj.request({ method: "wallet_switchEthereumChain", params: [{ chainId: hex }] }), 25000, "switch-timeout"); }
+    catch (e1) { if (KNOWN_CHAINS[hex] && e1 && (e1.code === 4902 || e1.code === -32603)) { try { await WCSUB.withTimeout(inj.request({ method: "wallet_addEthereumChain", params: [KNOWN_CHAINS[hex]] }), 40000, "add-timeout"); } catch (e2) {} } }
+    try { accs = (await inj.request({ method: "eth_accounts" })) || []; } catch (e) { accs = []; }   // 换网络后重新读账户
+    if (!accs.some((a) => sameAddr(a, address))) {                  // 这个网络上本站还没连过 → 让钱包弹"连接"确认
+      if (onStatus) onStatus("Connecting to the wallet on " + chainName(sigChainId(typed)) + "…");
       try { accs = (await inj.request({ method: "eth_requestAccounts" })) || []; }
       catch (e) { throw wcErr("wallet-rejected", e); }
     }
@@ -203,19 +209,28 @@ async function signTypedData(address, typed, onStatus) {
   // 本页只 init 一个实例并复用: 每次点击都新建实例会和上一个实例共用存储、互相干扰, 应答全部丢失 (实测)。
   if (!wcProvider) {
     const { default: UniversalProvider } = await import("./wc.js");
-    wcProvider = await UniversalProvider.init({ projectId: WC_PROJECT_ID, chains: [1], metadata: { name: "newhorizon", description: "newhorizon membership", url: "https://newhorizon.hk", icons: [] } });
+    wcProvider = await UniversalProvider.init({ projectId: WC_PROJECT_ID, chains: [WC_DEFAULT_CHAIN], metadata: { name: "newhorizon", description: "newhorizon membership", url: "https://newhorizon.hk", icons: [] } });
   }
   const p = wcProvider;
   const mobile = isMobileLike();
-  if (!p.session && mobile) throw new Error("no-wallet-session");
-  // 电脑端: 没有会话, 或登录会话在钱包端早已失效 (下方 16 秒无应答) → 就地重新扫码配对, 不用退出重登
-  if (!p.session) { if (onStatus) onStatus("No wallet session on this device — scan the QR code with MetaMask on your phone to link it."); await reLinkWallet(p); }
+  // MetaMask 手机端按「签名内容里写的那条链」核对账户权限, 并要求请求就发在那条链上 (RPCMethodMiddleware.ts: chainId = data.domain.chainId)
+  // → 链从签名内容里读, 不写死: 主网 42161 (Arbitrum One), 测试网 421614 (Arbitrum Sepolia)
+  const CHAIN = sigChainId(typed);
+  const covers = () => { const ns = p.session && p.session.namespaces && p.session.namespaces.eip155; return !!(ns && (ns.chains || []).some((c) => String(c).toLowerCase() === CHAIN)); };
+  if (!p.session || !covers()) {                       // 没有会话, 或这条连接没覆盖签名所在的链 → 丢弃旧会话、重新扫码 (新会话把它带上)
+    if (mobile) throw new Error("no-wallet-session");
+    if (onStatus) onStatus(p.session
+      ? "This wallet link was approved without " + chainName(CHAIN) + " — the network the approval is signed on. Scan the QR code with MetaMask on your phone to re-link (approve the network when asked); the approval signature follows right after."
+      : "No wallet session on this device — scan the QR code with MetaMask on your phone to link it.");
+    await reLinkWallet(p, [CHAIN]);
+  }
   const ARGS = { method: "eth_signTypedData_v4", params: [address, json] };
+  const send = () => p.client.request({ topic: p.session.topic, chainId: CHAIN, request: ARGS });   // 显式发在签名内容里的那条链上
   const firstMs = 16000;                       // 第一轮只等 16 秒 (每 8 秒重发一次): 无应答就判定会话失效, 直接走重新扫码
   // 恢复出来的会话没有订阅会话话题 → 先补订, 否则请求发得出去、应答回不来
   if (!(await WCSUB.ensureSubscribed(p))) throw new Error(mobile ? "wc-not-ready" : "wallet-not-ready");
   if (onStatus) onStatus(mobile ? "Opening MetaMask — approve the signature there." : "Signature request sent to your phone — open MetaMask on the phone you signed in with and approve it (WalletConnect does not push a notification).");
-  const r1 = WCSUB.requestWithRetry(p, ARGS, { timeoutMs: firstMs });
+  const r1 = WCSUB.requestWithRetry(send, null, { timeoutMs: firstMs });
   if (mobile) setTimeout(openMetaMaskApp, 900);                   // 手机: 请求经中继发出后把 MetaMask 带到前台
   try { return await WCSUB.withTimeout(r1, firstMs + 1000, "wallet-timeout"); }
   catch (e) {
@@ -224,15 +239,15 @@ async function signTypedData(address, typed, onStatus) {
       if (mobile) throw new Error("wallet-timeout");
       if (onStatus) onStatus("No response from your wallet — the login session is probably stale. Scan the QR code with MetaMask on your phone to re-link; the approval signature follows right after.");
     } else {                                          // 钱包 / SDK 明确拒绝
-      if (!/request\(\) (method|chainId)/i.test(errDetail(e)) || mobile) throw wcErr("wallet-rejected", e);   // 用户拒绝或其它原因: 把真实原因报出来
-      // 这条会话没有授权这类请求 (钱包批准连接时没带上) → 重新扫码配对后再发一次
-      if (onStatus) onStatus("This wallet session does not cover this kind of signature — scan the QR code with MetaMask on your phone to re-link; the approval signature follows right after.");
+      if (!/request\(\) (method|chainId)|active chainId/i.test(errDetail(e)) || mobile) throw wcErr("wallet-rejected", e);   // 用户拒绝或其它原因: 把真实原因报出来
+      // 这条会话没有授权这类请求 / 这条链 (钱包批准连接时没带上) → 重新扫码配对后再发一次
+      if (onStatus) onStatus("This wallet link does not cover this request — scan the QR code with MetaMask on your phone to re-link; the approval signature follows right after.");
     }
   }
-  await reLinkWallet(p);
+  await reLinkWallet(p, [CHAIN]);
   if (!(await WCSUB.ensureSubscribed(p))) throw new Error("wallet-not-ready");
   if (onStatus) onStatus("Wallet re-linked — approve the signature on your phone.");
-  try { return await WCSUB.withTimeout(WCSUB.requestWithRetry(p, ARGS, { timeoutMs: WC_SIGN_TIMEOUT_MS }), WC_SIGN_TIMEOUT_MS + 1000, "wallet-timeout"); }
+  try { return await WCSUB.withTimeout(WCSUB.requestWithRetry(send, null, { timeoutMs: WC_SIGN_TIMEOUT_MS }), WC_SIGN_TIMEOUT_MS + 1000, "wallet-timeout"); }
   catch (e) { throw (String(e && e.message) === "wallet-timeout") ? new Error("wallet-timeout") : wcErr("wallet-rejected", e); }
 }
 // 把钱包 / SDK 回的错误压成一行可读文本, 附在卡片报错后 (远程排查全靠它: "拒绝"有几十种原因)
@@ -249,19 +264,35 @@ function errDetail(e) {
   } catch (x) { return String(e).slice(0, 200); }
 }
 function wcErr(tag, e) { const err = new Error(tag); err.detail = e ? errDetail(e) : ""; return err; }
-// 丢弃全部旧会话, 在同一个 provider 实例上重新配对并显示二维码 (手机 MetaMask: 菜单 → Scan QR code → 批准连接)
-async function reLinkWallet(p) {
+// 丢弃全部旧会话, 在同一个 provider 实例上重新配对并显示二维码 (手机 MetaMask: 菜单 → Scan QR code → 批准连接; 钱包会顺带请用户批准 chains 里的网络)
+async function reLinkWallet(p, chains) {
   for (const s of (p.client && p.client.session && p.client.session.getAll ? p.client.session.getAll() : [])) {
     try { await WCSUB.withTimeout(Promise.resolve(p.disconnect({ topic: s.topic })), 3000, "disconnect-timeout"); }
     catch (e) { console.warn("WC disconnect", e); }
   }
   const onUri = (uri) => { showQr(uri); };
   p.on("display_uri", onUri);
-  try { await WCSUB.withTimeout(p.connect({ namespaces: WC_RELINK_NS }), 300000, "pair-timeout"); }
+  try { await WCSUB.withTimeout(p.connect({ namespaces: relinkNamespaces(chains) }), 300000, "pair-timeout"); }
   catch (e) { throw new Error(String(e && e.message) === "pair-timeout" ? "no-wallet-session" : "wc-not-ready"); }
   finally { try { if (p.off) p.off("display_uri", onUri); } catch (e) {} hideQr(); }
 }
-const WC_RELINK_NS = { eip155: { methods: ["personal_sign", "eth_signTypedData", "eth_signTypedData_v4", "net_version"], chains: ["eip155:1"], events: ["chainChanged", "accountsChanged"], accounts: [] } };
+const WC_DEFAULT_CHAIN = 42161;                      // Arbitrum One — Hyperliquid 主网签名所在的链 (测试网 421614, 按签名内容自动补连)
+function relinkNamespaces(chains) {
+  return { eip155: { methods: ["personal_sign", "eth_signTypedData", "eth_signTypedData_v4", "net_version"], chains: (chains && chains.length ? chains : ["eip155:" + WC_DEFAULT_CHAIN]).slice(), events: ["chainChanged", "accountsChanged"], accounts: [] } };
+}
+// 签名内容里写的那条链 (typed_data.domain.chainId) → "eip155:<id>"。钱包按它核对账户权限、也要求请求发在它上面, 所以一切以它为准。
+function sigChainId(typed) {
+  let c = typed && typed.domain && typed.domain.chainId;
+  if (typeof c === "string") c = /^0x/i.test(c) ? parseInt(c, 16) : Number(c);
+  return "eip155:" + Number(c);
+}
+const CHAIN_NAMES = { "eip155:42161": "Arbitrum One", "eip155:421614": "Arbitrum Sepolia" };
+const chainName = (caip) => CHAIN_NAMES[caip] || caip;
+// 钱包里还没加这条网络时, wallet_addEthereumChain 用的参数 (只列我们用得到的两条)
+const KNOWN_CHAINS = {
+  "0xa4b1": { chainId: "0xa4b1", chainName: "Arbitrum One", nativeCurrency: { name: "Ether", symbol: "ETH", decimals: 18 }, rpcUrls: ["https://arb1.arbitrum.io/rpc"], blockExplorerUrls: ["https://arbiscan.io"] },
+  "0x66eee": { chainId: "0x66eee", chainName: "Arbitrum Sepolia", nativeCurrency: { name: "Ether", symbol: "ETH", decimals: 18 }, rpcUrls: ["https://sepolia-rollup.arbitrum.io/rpc"], blockExplorerUrls: ["https://sepolia.arbitrum.io"] },
+};
 async function showQr(uri) {
   const p = wcProvider;                                             // 先等网页连上钱包中继再出码 (否则扫得太快, 连接请求在网页订阅前到达而丢失)
   for (let i = 0; i < 80 && p && p.client && p.client.core && !p.client.core.relayer.connected; i++) await new Promise((r) => setTimeout(r, 100));

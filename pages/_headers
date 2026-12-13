@@ -1,0 +1,5 @@
+# 脚本每次加载都向服务器确认版本 (没变就回 304, 成本可忽略)。
+# 原因: Cloudflare Pages 默认给 .js 缓存 4 小时 (max-age=14400) — 发了新版后, 用户浏览器 4 小时内还在跑旧代码,
+# 表现为「修了但用户看不到变化」。HTML 本身默认就是 max-age=0, 这里只需要管脚本。
+/*.js
+  Cache-Control: public, max-age=0, must-revalidate

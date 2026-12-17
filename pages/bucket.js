@@ -21,6 +21,9 @@ const ago = (ms) => { if (!ms) return "—"; const s = Math.max(0, Math.round((D
 const until = (ms) => { if (!ms) return "—"; const s = Math.max(0, Math.round((ms - Date.now()) / 1000)); const h = Math.floor(s / 3600), m = Math.round((s % 3600) / 60); return h ? h + "h " + String(m).padStart(2, "0") + "m" : m + "m " + String(s % 60).padStart(2, "0") + "s"; };
 const when = (ms) => ms ? new Date(ms).toISOString().slice(5, 16).replace("T", " ") + " UTC" : "—";
 const isGengfu = (b) => (b.strategy || "gengfu") === "gengfu";   // 未开桶时 status.strategy 为 null → 服务端默认 gengfu
+// 引擎的已平仓记录 side 是文本 "LONG"/"SHORT" (gengfu_engine._close_trade), 持仓 position.side 是 ±1; 两种都认。
+// (旧代码写 t.side > 0: 文本与数字比较恒为 false → 已平仓的多单一律显示成 SHORT)
+const isLong = (s) => (typeof s === "string" ? s.trim().toUpperCase() === "LONG" : Number(s) > 0);
 
 async function api(path, body) {
   const s = memberSession(); if (!s) { location.replace("index.html"); throw new Error("no session"); }
@@ -132,7 +135,7 @@ function renderTrades(b) {
   const tr = (b.trades || []).slice(0, 12);
   if (!tr.length) { tb.innerHTML = `<tr><td colspan="${head.length}" class="dim" style="text-align:left;padding:14px 0">No closed trades yet.</td></tr>`; return; }
   if (gf) {
-    tb.innerHTML = tr.map(t => `<tr><td><b>${t.asset}</b></td><td><span class="side ${t.side > 0 ? "long" : "short"}">${t.side > 0 ? "LONG" : "SHORT"}</span></td><td class="dim">${when(t.t_open)}</td><td class="dim">${when(t.t_close)}</td><td class="mono">${fmtPx(t.entry_px)}</td><td class="mono">${fmtPx(t.exit_px)}</td><td class="mono">${fmt$(t.notional, 0)}</td><td class="${cls(t.pnl)}">${sgn(t.pnl)}</td><td class="mono">${fmt$(t.fees)}</td><td class="mono">${fmt$(t.funding)}</td><td class="dim">${REASON[t.reason] || t.reason || "—"}</td></tr>`).join("");
+    tb.innerHTML = tr.map(t => `<tr><td><b>${t.asset}</b></td><td><span class="side ${isLong(t.side) ? "long" : "short"}">${isLong(t.side) ? "LONG" : "SHORT"}</span></td><td class="dim">${when(t.t_open)}</td><td class="dim">${when(t.t_close)}</td><td class="mono">${fmtPx(t.entry_px)}</td><td class="mono">${fmtPx(t.exit_px)}</td><td class="mono">${fmt$(t.notional, 0)}</td><td class="${cls(t.pnl)}">${sgn(t.pnl)}</td><td class="mono">${fmt$(t.fees)}</td><td class="mono">${fmt$(t.funding)}</td><td class="dim">${REASON[t.reason] || t.reason || "—"}</td></tr>`).join("");
     return;
   }
   tb.innerHTML = tr.map(t => `<tr><td><b>${t.asset}</b></td><td class="dim">${when(t.t_exit)}</td><td>${t.k} / ${t.nt}</td><td class="mono">${fmtPx(t.pb)}</td><td class="mono">${fmtPx(t.px)}</td><td class="${cls(t.pnl)}">${sgn(t.pnl)}</td><td class="mono">${fmt$(t.fees)}</td><td class="${cls(t.R)}">${t.R >= 0 ? "+" : "−"}${fmtN(Math.abs(t.R), 2)}</td><td class="dim">${REASON[t.reason] || t.reason || "—"}</td><td>${t.streak_after}</td></tr>`).join("");

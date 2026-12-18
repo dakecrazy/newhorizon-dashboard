@@ -92,7 +92,7 @@
 
  #login-alt { font-size: 13px; color: rgba(255, 255, 255, 0.5); text-decoration: none; letter-spacing: .2px; cursor: pointer; transition: color 0.3s ease; }
 #login-alt:hover { color: rgba(255, 255, 255, 0.85); text-decoration: underline; }
-html.mobile #login-alt { display: none; }   /* 手机走深链拉起 App, 不需要扫码 */
+html.mobile #login-alt { display: none; }   /* 手机走深链拉起 App, 不需要扫码; 平板 (iPad) 不打 mobile 标记 → 二维码 + 打开 App 两个入口都有 */
 
 #status {
  color: rgba(255, 255, 255, 0.6);
@@ -210,7 +210,9 @@ html.mobile #login-alt { display: none; }   /* 手机走深链拉起 App, 不需
  }
 
  </style>
-<script>/* 手机标记: 隐藏扫码按钮 (UA 或多点触控) */ if (/Android|iPhone|iPad|iPod|Mobile/.test(navigator.userAgent) || navigator.maxTouchPoints > 1) document.documentElement.classList.add("mobile");</script>
+<script>/* 手机标记 (隐藏扫码链接): UA 是手机, 或 多点触控且屏幕小 (安卓 Chrome 的"桌面版网站"会把 UA 换成桌面, 只看 UA 会漏)。
+ iPad 同样发桌面 UA 但屏幕大 → 不打 mobile 标记: 保留两个入口 (主按钮出二维码 + 下方链接打开 MetaMask App)。与 app.js 的 isPhoneLike() 保持一致 */
+ (function(){var ua=navigator.userAgent,touch=navigator.maxTouchPoints>1;if(!/iPad/.test(ua)&&(/Android|iPhone|iPod|Mobile/.test(ua)||(touch&&Math.min(screen.width,screen.height)<600)))document.documentElement.classList.add("mobile");})();</script>
 <script>/* 首屏不闪静态页: 支持 WebGL 时先隐藏 logo 与按钮, 粒子动画就绪 (blackhole5.js 给 .logo 加 .bh-ready) 后立即交接。
    交接由这段内联脚本自己判断, 不依赖 blackhole5.js 的版本配合 (新 HTML + 浏览器缓存的旧脚本 → 否则 logo/按钮永远不出现); 最多等 6 秒 (动画脚本在国内网络下可能几秒才到), 没起来就还原静态页, 绝不留白屏 */
 (function(){try{var c=document.createElement('canvas');var g=c.getContext('webgl',{alpha:true})||c.getContext('experimental-webgl');if(!g)return;var h=document.documentElement;h.classList.add('bh-pending');var t0=Date.now();
@@ -245,6 +247,6 @@ var iv=setInterval(function(){if(document.querySelector('.logo.bh-ready')||Date.
 
 <script src="wcsub.js?v=20261213-11"></script>
 <script src="blackhole5.js"></script>
-<script src="app.js?v=20261213-11"></script>
+<script src="app.js?v=20261218-1"></script>
 </body>
 </html>
